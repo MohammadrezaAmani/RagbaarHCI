@@ -261,11 +261,20 @@ class RagbaarWindow(QWidget):
         )
 
     def _install_drag_targets(self) -> None:
-        for widget in (self._title_bar, self._brand_mark, self._brand, self._subtitle):
+        self._drag_targets = (
+            self._title_bar,
+            self._brand_mark,
+            self._brand,
+            self._subtitle,
+            self._collapsed,
+            self._compact_mark,
+            self._compact_dot,
+        )
+        for widget in self._drag_targets:
             widget.installEventFilter(self)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
-        if watched in (self._title_bar, self._brand_mark, self._brand, self._subtitle):
+        if watched in self._drag_targets:
             if event.type() == QEvent.Type.MouseButtonPress:
                 mouse_event = event
                 if isinstance(mouse_event, QMouseEvent) and mouse_event.button() == Qt.MouseButton.LeftButton:
