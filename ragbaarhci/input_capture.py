@@ -33,7 +33,7 @@ class InputCapture:
     def start(self, callback: EventCallback) -> None:
         """Start system-wide listeners; raise if either listener cannot start."""
         if self.running:
-            return
+            raise RuntimeError("A previous input listener is still active or shutting down")
 
         self._callback = callback
         self._last_mouse_sample = 0.0
@@ -82,28 +82,38 @@ class InputCapture:
                     raise RuntimeError(f"{name} listener failed: {error}") from error
                 raise RuntimeError(f"{name} listener exited unexpectedly")
 
-    def stop(self) -> None:
-        """Stop and join active listeners. Call from a worker thread."""
-        listeners = (self._keyboard_listener, self._mouse_listener)
+    def stop(self, timeout: float = 3.0) -> None:
+        """Stop listeners and wait for them for at most ``timeout`` seconds."""
+        listeners = (
+            ("Keyboard", self._keyboard_listener),
+            ("Mouse", self._mouse_listener),
+        )
         self._callback = None
-        self._keyboard_listener = None
-        self._mouse_listener = None
-
-        errors: list[Exception] = []
-        for listener in listeners:
+        errors: list[str] = []
+        for name, listener in listeners:
             if listener is not None:
                 try:
                     listener.stop()
                 except Exception as error:
-                    errors.append(error)
-        for listener in listeners:
+                    errors.append(f"{name} stop failed: {error}")
+
+        deadline = time.monotonic() + timeout
+        for name, listener in listeners:
             if listener is not None and listener.ident is not None:
                 try:
-                    listener.join()
+                    listener.join(max(0.0, deadline - time.monotonic()))
                 except Exception as error:
-                    errors.append(error)
+                    errors.append(f"{name} listener failed: {error}")
+                if listener.is_alive():
+                    errors.append(f"{name} listener did not stop within {timeout:.1f} seconds")
+
+        if any(listener is not None and listener.is_alive() for _, listener in listeners):
+            raise RuntimeError("; ".join(errors))
+
+        self._keyboard_listener = None
+        self._mouse_listener = None
         if errors:
-            raise RuntimeError("; ".join(str(error) for error in errors))
+            raise RuntimeError("; ".join(errors))
 
     @staticmethod
     def _key_identifier(key: keyboard.Key | keyboard.KeyCode | None) -> str:

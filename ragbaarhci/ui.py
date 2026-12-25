@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import signal
+
 from PySide6.QtCore import QEvent, QObject, QPoint, QThread, QTimer, Qt, Signal, Slot
 from PySide6.QtGui import QCloseEvent, QMouseEvent
 from PySide6.QtWidgets import (
@@ -34,8 +36,10 @@ class CaptureWorker(QObject):
         try:
             self._capture.start(self.event_received.emit)
         except Exception as error:
-            self._health_timer.stop()
-            self.status_changed.emit(str(error), False)
+            active = self._capture.running
+            if active:
+                self._health_timer.start()
+            self.status_changed.emit(str(error), active)
         else:
             self._health_timer.start()
             self.status_changed.emit("Monitoring active", True)
@@ -46,7 +50,10 @@ class CaptureWorker(QObject):
         try:
             self._capture.stop()
         except Exception as error:
-            self.status_changed.emit(f"Stopped with listener error: {error}", False)
+            active = self._capture.running
+            if active:
+                self._health_timer.start()
+            self.status_changed.emit(f"Stopped with listener error: {error}", active)
         else:
             self.status_changed.emit("Monitoring stopped", False)
 
@@ -70,7 +77,10 @@ class CaptureWorker(QObject):
                 self._capture.stop()
             except Exception as stop_error:
                 error = RuntimeError(f"{error}; cleanup also failed: {stop_error}")
-            self.status_changed.emit(f"Capture failed: {error}", False)
+            active = self._capture.running
+            if active:
+                self._health_timer.start()
+            self.status_changed.emit(f"Capture failed: {error}", active)
 
 
 class RagbaarWindow(QWidget):
@@ -107,7 +117,10 @@ class RagbaarWindow(QWidget):
         self.shutdown_requested.connect(self._worker.shutdown)
         self._worker.event_received.connect(self._show_event)
         self._worker.status_changed.connect(self._set_status)
-        self._worker.stopped.connect(self._thread.quit)
+        self._worker.stopped.connect(
+            self._thread.quit,
+            Qt.ConnectionType.DirectConnection,
+        )
         self._thread.finished.connect(self._worker.deleteLater)
         self._thread.finished.connect(self._finish_close)
         self._thread.start()
@@ -305,8 +318,7 @@ class RagbaarWindow(QWidget):
     @Slot(str, bool)
     def _set_status(self, message: str, monitoring: bool) -> None:
         self._monitoring = monitoring
-        if not monitoring:
-            self._monitoring_requested = False
+        self._monitoring_requested = monitoring
         self._status_text.setText(message)
         active_color = "#83e0b1" if monitoring else "#738094"
         self._status_dot.setStyleSheet(f"color: {active_color};")
@@ -336,6 +348,7 @@ class RagbaarWindow(QWidget):
     def _finish_close(self) -> None:
         self._allow_close = True
         self.close()
+        QApplication.quit()
 
     def closeEvent(self, event: QCloseEvent) -> None:
         if self._allow_close:
@@ -353,5 +366,19 @@ def run() -> int:
     app.setApplicationName("RagbaarHCI")
     app.setQuitOnLastWindowClosed(True)
     window = RagbaarWindow()
+    interrupt_timer = QTimer(app)
+    interrupt_timer.setInterval(100)
+    interrupt_timer.timeout.connect(lambda: None)
+    previous_sigint_handler = signal.getsignal(signal.SIGINT)
+
+    def handle_sigint(_signum: int, _frame: object) -> None:
+        window.close()
+
+    signal.signal(signal.SIGINT, handle_sigint)
+    interrupt_timer.start()
     window.show()
-    return app.exec()
+    try:
+        return app.exec()
+    finally:
+        interrupt_timer.stop()
+        signal.signal(signal.SIGINT, previous_sigint_handler)

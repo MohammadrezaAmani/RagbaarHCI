@@ -3,7 +3,8 @@
 A minimal native Windows desktop milestone for validating OS-level keyboard and
 mouse capture. It follows the RagbaarNet typing channel's 80 ms mouse-movement
 sampling cadence, but runs as a standalone PySide6 app and uses `pynput` global
-listeners.
+listeners. An independent JUCE/C++ software-synthesizer prototype lives in
+`audio/` and is documented in [`audio/README.md`](audio/README.md).
 
 ## Project layout
 
@@ -12,6 +13,11 @@ main.py
 ragbaarhci/
   input_capture.py  # independent pynput listener module
   ui.py             # PySide6 overlay and worker-thread integration
+audio/
+  CMakeLists.txt    # JUCE audio engine and standalone test app
+  include/          # independent audio engine interfaces
+  src/              # audio engine and synthesizer implementation
+  demo/             # MIDI/on-screen-keyboard test interface
 requirements.txt
 ```
 
@@ -31,6 +37,13 @@ monitoring**, switch to another application, then type or move/click the mouse.
 The most recent event appears in the overlay. **Stop monitoring** disables both
 listeners; collapsing the overlay does not change their state. Closing the
 window stops and joins the listener threads before the application exits.
+
+## JUCE synthesizer prototype
+
+The C++ engine is built and tested separately from the Python overlay for now.
+It includes a lightweight polyphonic synth, audio-device management, MIDI input,
+and an on-screen piano. See [`audio/README.md`](audio/README.md) for build steps,
+architecture, and the JUCE licensing note.
 
 ## Privacy and capture limits
 
