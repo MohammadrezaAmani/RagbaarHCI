@@ -15,7 +15,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QComboBox, QDialog, QFrame, QGraphicsOpacityEffect,
     QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QMenu, QPushButton, QSlider,
-    QSystemTrayIcon,
+    QSystemTrayIcon, QToolTip,
     QVBoxLayout, QWidget,
 )
 
@@ -272,6 +272,7 @@ class RagbaarWindow(QWidget):
     volume_requested = Signal(int)
 
     ORB_SIZE = 54
+    GLOW_EXTENT = 24
     CONTROL_GAP = 9
     EDGE_GAP = 9
 
@@ -375,11 +376,13 @@ class RagbaarWindow(QWidget):
     def _build_ui(self) -> None:
         self.setStyleSheet(stylesheet())
         self._root = QBoxLayout(QBoxLayout.Direction.LeftToRight, self)
-        self._root.setContentsMargins(0, 0, 0, 0)
+        self._root.setContentsMargins(
+            self.GLOW_EXTENT, self.GLOW_EXTENT,
+            self.GLOW_EXTENT, self.GLOW_EXTENT,
+        )
         self._root.setSpacing(self.CONTROL_GAP)
 
         self._orb = _LogoOrb(self._brand_pixmap, self)
-        self._orb.installEventFilter(self)
         self._orb_glow = QGraphicsDropShadowEffect(self._orb)
         self._orb_glow.setOffset(0, 0)
         self._orb_glow.setBlurRadius(0)
@@ -474,6 +477,12 @@ class RagbaarWindow(QWidget):
 
         self._settings = _SettingsWindow(self, self._dock_icons["close"])
         self._settings.installEventFilter(self)
+        self._tooltip_targets = (
+            self._orb, self._volume_slider, self._toggle_button,
+            self._settings_button, self._minimize_button, self._close_button,
+        )
+        for target in self._tooltip_targets:
+            target.installEventFilter(self)
         self._drag_targets = (self._orb,)
 
     @staticmethod
@@ -608,7 +617,13 @@ class RagbaarWindow(QWidget):
         super().leaveEvent(event)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
-
+        if watched in getattr(self, "_tooltip_targets", ()):
+            if event.type() == QEvent.Type.Enter:
+                tooltip = watched.toolTip()
+                if tooltip:
+                    QToolTip.showText(QCursor.pos(), tooltip, watched, watched.rect(), 3000)
+            elif event.type() == QEvent.Type.Leave:
+                QToolTip.hideText()
         settings = getattr(self, "_settings", None)
         if settings is not None and watched is settings and event.type() == QEvent.Type.Enter:
             self._leave_timer.stop()
@@ -657,20 +672,26 @@ class RagbaarWindow(QWidget):
         self._resize_layout()
         if initial:
             screen = QApplication.primaryScreen().availableGeometry()
-            self.move(screen.left(), screen.center().y() - self.ORB_SIZE // 2)
+            self.move(
+                screen.left() - self.GLOW_EXTENT,
+                screen.center().y() - self.ORB_SIZE // 2 - self.GLOW_EXTENT,
+            )
         elif anchor is not None:
             self.move(anchor - self._orb.pos())
 
     def _edge_position(self, screen) -> QPoint:
+        anchor = self._orb.mapToGlobal(QPoint(0, 0))
+        orb_x = max(screen.left(), min(anchor.x(), screen.right() - self.ORB_SIZE + 1))
+        orb_y = max(screen.top(), min(anchor.y(), screen.bottom() - self.ORB_SIZE + 1))
         if self._edge == "left":
-            return QPoint(screen.left(), max(screen.top(), min(self.y(), screen.bottom() - self.height() + 1)))
-        if self._edge == "right":
-            return QPoint(screen.right() - self.width() + 1,
-                          max(screen.top(), min(self.y(), screen.bottom() - self.height() + 1)))
-        if self._edge == "top":
-            return QPoint(max(screen.left(), min(self.x(), screen.right() - self.width() + 1)), screen.top())
-        return QPoint(max(screen.left(), min(self.x(), screen.right() - self.width() + 1)),
-                      screen.bottom() - self.height() + 1)
+            orb_x = screen.left()
+        elif self._edge == "right":
+            orb_x = screen.right() - self.ORB_SIZE + 1
+        elif self._edge == "top":
+            orb_y = screen.top()
+        else:
+            orb_y = screen.bottom() - self.ORB_SIZE + 1
+        return QPoint(orb_x, orb_y) - self._orb.pos()
 
     def _place_at_edge(self, screen) -> None:
         self.move(self._edge_position(screen))
