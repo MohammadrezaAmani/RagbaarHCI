@@ -275,6 +275,7 @@ class RagbaarWindow(QWidget):
     GLOW_EXTENT = 24
     CONTROL_GAP = 9
     EDGE_GAP = 9
+    CORNER_CLEARANCE = 75
 
     def __init__(self) -> None:
         super().__init__()
@@ -726,7 +727,7 @@ class RagbaarWindow(QWidget):
         anchor = self._orb.mapToGlobal(QPoint(0, 0))
         orb_x = max(screen.left(), min(anchor.x(), screen.right() - self.ORB_SIZE + 1))
         orb_y = max(screen.top(), min(anchor.y(), screen.bottom() - self.ORB_SIZE + 1))
-        clearance = max(self._window_actions.width(), self._window_actions.height())
+        clearance = self.CORNER_CLEARANCE
         if self._edge in ("left", "right"):
             clearance = min(clearance, max(0, (screen.height() - self.ORB_SIZE) // 2))
             orb_y = max(

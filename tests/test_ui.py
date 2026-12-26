@@ -116,7 +116,7 @@ class RagbaarWindowTests(unittest.TestCase):
         window = self.make_window()
         try:
             screen = QApplication.primaryScreen().availableGeometry()
-            clearance = max(window._window_actions.width(), window._window_actions.height())
+            clearance = window.CORNER_CLEARANCE
             orb_local = window._orb.pos()
             cases = (
                 ("left", QPoint(screen.left(), screen.top())),
