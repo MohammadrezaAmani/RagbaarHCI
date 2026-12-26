@@ -175,6 +175,10 @@ class JuceAudioBridge:
         self._library.ragbaar_audio_select_soundfont_preset.argtypes = [
             ctypes.c_void_p, ctypes.c_int,
         ]
+        self._library.ragbaar_audio_set_master_volume.argtypes = [
+            ctypes.c_void_p, ctypes.c_float,
+        ]
+        self._library.ragbaar_audio_set_master_volume.restype = ctypes.c_int
 
         encoded_piano_path = str(piano_soundfont_path.resolve()).encode("utf-8")
         encoded_general_midi_path = str(general_midi_soundfont_path.resolve()).encode("utf-8")
@@ -202,6 +206,9 @@ class JuceAudioBridge:
     def select_soundfont_preset(self, preset: int) -> bool:
         return bool(self._library.ragbaar_audio_select_soundfont_preset(self._handle, preset))
 
+    def set_master_volume(self, volume: float) -> bool:
+        return bool(self._library.ragbaar_audio_set_master_volume(self._handle, volume))
+
     def close(self) -> None:
         if self._handle:
             self._library.ragbaar_audio_destroy(self._handle)
@@ -225,7 +232,7 @@ class MusicPlayback:
     clock_subdivision = 4
     mouse_gesture_hold = 0.35
     scroll_hold_timeout = 0.35
-    note_release_tail = 0.35
+    note_release_tail = 0.15
 
     def __init__(self) -> None:
         self._events: queue.Queue[_MusicInput] = queue.Queue(maxsize=256)
@@ -234,8 +241,10 @@ class MusicPlayback:
         self._submit_lock = threading.Lock()
         self._tempo_lock = threading.Lock()
         self._instrument_lock = threading.Lock()
+        self._volume_lock = threading.Lock()
         self._tempo_bpm = self.default_tempo_bpm
         self._instrument_selection = 0
+        self._volume_percent = 100
         self._last_scroll_note = 0.0
         self._thread: threading.Thread | None = None
         self._status_callback = None
@@ -265,6 +274,16 @@ class MusicPlayback:
             raise ValueError(f"Unsupported instrument selection: {selection}")
         with self._instrument_lock:
             self._instrument_selection = selection
+
+    @property
+    def volume_percent(self) -> int:
+        with self._volume_lock:
+            return self._volume_percent
+
+    def set_volume(self, percent: int) -> None:
+        volume = max(0, min(100, int(percent)))
+        with self._volume_lock:
+            self._volume_percent = volume
 
     @classmethod
     def _clock_interval(cls, bpm: int) -> float:
@@ -372,6 +391,10 @@ class MusicPlayback:
         current_tempo = self.tempo_bpm
         tick_duration = self._clock_interval(current_tempo)
         current_instrument = self.instrument_selection
+        current_volume = -1
+        requested_volume = self.volume_percent
+        if audio.set_master_volume(requested_volume / 100.0):
+            current_volume = requested_volume
         if not self._apply_instrument(audio, current_instrument):
             self._report_status("Instrument selection command queue is full")
 
@@ -421,6 +444,11 @@ class MusicPlayback:
                             audio.note_on(10, note, self.accompaniment_velocity)
                 else:
                     self._report_status("Instrument selection command queue is full")
+
+            requested_volume = self.volume_percent
+            if requested_volume != current_volume:
+                if audio.set_master_volume(requested_volume / 100.0):
+                    current_volume = requested_volume
 
             requested_tempo = self.tempo_bpm
             if requested_tempo != current_tempo:

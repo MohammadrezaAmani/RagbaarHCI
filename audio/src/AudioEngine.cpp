@@ -121,6 +121,11 @@ bool AudioEngine::selectSoundFontPreset(int preset) noexcept
     return enqueue(command);
 }
 
+void AudioEngine::setMasterVolume(float volume) noexcept
+{
+    masterVolume_.store(juce::jlimit(0.0f, 1.0f, volume), std::memory_order_relaxed);
+}
+
 bool AudioEngine::addInstrument(std::unique_ptr<Instrument> instrument)
 {
     if (initialised_ || instrument == nullptr)
@@ -195,6 +200,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext(
             instruments_.processCommand(command);
 
         instruments_.render(renderBuffer_, blockSize);
+        const auto masterVolume = masterVolume_.load(std::memory_order_relaxed);
 
         if (numOutputChannels == 1 && outputChannelData[0] != nullptr)
         {
@@ -213,6 +219,13 @@ void AudioEngine::audioDeviceIOCallbackWithContext(
                         renderBuffer_.getReadPointer(channel),
                         blockSize);
         }
+
+        for (int channel = 0; channel < juce::jmin(2, numOutputChannels); ++channel)
+            if (outputChannelData[channel] != nullptr)
+                juce::FloatVectorOperations::multiply(
+                    outputChannelData[channel] + offset,
+                    masterVolume,
+                    blockSize);
 
         offset += blockSize;
     }

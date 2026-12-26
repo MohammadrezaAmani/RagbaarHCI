@@ -33,6 +33,7 @@ public:
     bool allNotesOff(int channel = 0) noexcept;
     bool selectInstrument(int index) noexcept;
     bool selectSoundFontPreset(int preset) noexcept;
+    void setMasterVolume(float volume) noexcept;
     bool addInstrument(std::unique_ptr<Instrument> instrument);
 
     void setCurrentChannel(int channel) noexcept;
@@ -58,6 +59,7 @@ private:
     InstrumentManager instruments_;
     CommandQueue<AudioCommand, 1024> commands_;
     std::atomic<int> currentChannel_ { 1 };
+    std::atomic<float> masterVolume_ { 1.0f };
     std::atomic<std::uint64_t> droppedCommands_ { 0 };
     juce::AudioBuffer<float> renderBuffer_;
     int maximumBlockSize_ = 0;

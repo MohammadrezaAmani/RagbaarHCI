@@ -44,6 +44,10 @@ class CaptureWorker(QObject):
     def set_instrument(self, selection: int) -> None:
         self._music.set_instrument(selection)
 
+    @Slot(int)
+    def set_volume(self, percent: int) -> None:
+        self._music.set_volume(percent)
+
     @Slot()
     def start_listening(self) -> None:
         try:
@@ -134,6 +138,7 @@ class RagbaarWindow(QWidget):
     shutdown_requested = Signal()
     tempo_requested = Signal(int)
     instrument_requested = Signal(int)
+    volume_requested = Signal(int)
 
     def __init__(self) -> None:
         super().__init__()
@@ -151,7 +156,7 @@ class RagbaarWindow(QWidget):
             | Qt.WindowType.Tool
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setFixedSize(390, 190)
+        self.setFixedSize(390, 224)
         self._build_ui()
         self._apply_style()
         self._install_drag_targets()
@@ -164,6 +169,7 @@ class RagbaarWindow(QWidget):
         self.stop_requested.connect(self._worker.stop_listening)
         self.tempo_requested.connect(self._worker.set_tempo)
         self.instrument_requested.connect(self._worker.set_instrument)
+        self.volume_requested.connect(self._worker.set_volume)
         self.shutdown_requested.connect(self._worker.shutdown)
         self._worker.event_received.connect(self._show_event)
         self._active_triggers: dict[str, str] = {}
@@ -259,6 +265,27 @@ class RagbaarWindow(QWidget):
         tempo_row.addWidget(self._tempo_slider, 1)
         tempo_row.addWidget(self._tempo_value)
         surface_layout.addLayout(tempo_row)
+
+        volume_row = QHBoxLayout()
+        volume_row.setSpacing(9)
+        volume_heading = QLabel("VOLUME")
+        volume_heading.setObjectName("eyebrow")
+        self._volume_slider = QSlider(Qt.Orientation.Horizontal)
+        self._volume_slider.setRange(0, 100)
+        self._volume_slider.setValue(100)
+        self._volume_slider.setSingleStep(1)
+        self._volume_slider.setPageStep(5)
+        self._volume_slider.setAccessibleName("RagbaarHCI output volume")
+        self._volume_slider.setToolTip("Adjust RagbaarHCI playback volume")
+        self._volume_slider.valueChanged.connect(self._update_volume_label)
+        self._volume_slider.valueChanged.connect(self.volume_requested)
+        self._volume_value = QLabel("100%")
+        self._volume_value.setObjectName("tempoValue")
+        self._volume_value.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        volume_row.addWidget(volume_heading)
+        volume_row.addWidget(self._volume_slider, 1)
+        volume_row.addWidget(self._volume_value)
+        surface_layout.addLayout(volume_row)
 
         self._event_card = QFrame()
         self._event_card.setObjectName("eventCard")
@@ -448,6 +475,10 @@ class RagbaarWindow(QWidget):
     def _update_tempo_label(self, bpm: int) -> None:
         self._tempo_value.setText(f"{bpm} BPM")
 
+    @Slot(int)
+    def _update_volume_label(self, percent: int) -> None:
+        self._volume_value.setText(f"{percent}%")
+
     @Slot(str, bool)
     def _set_status(self, message: str, listening: bool) -> None:
         self._listening = listening
@@ -518,7 +549,7 @@ class RagbaarWindow(QWidget):
         self.layout().invalidate()
         self.layout().activate()
         if self._surface.isVisible():
-            height = 280 if self._details_expanded else 190
+            height = 314 if self._details_expanded else 224
             self.setFixedSize(390, height)
             self._surface.setGeometry(self.rect())
 
@@ -533,7 +564,7 @@ class RagbaarWindow(QWidget):
     @Slot()
     def _expand(self) -> None:
         self._collapsed.hide()
-        self.setFixedSize(390, 280 if self._details_expanded else 190)
+        self.setFixedSize(390, 314 if self._details_expanded else 224)
         self._surface.show()
 
     @Slot()

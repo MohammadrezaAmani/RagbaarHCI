@@ -23,18 +23,30 @@ class RagbaarWindowTests(unittest.TestCase):
             self.assertEqual(window._tempo_slider.value(), 60)
             self.assertEqual(window._tempo_slider.minimum(), 50)
             self.assertEqual(window._tempo_slider.maximum(), 120)
+            self.assertEqual(window._volume_slider.value(), 100)
+            self.assertEqual(window._volume_slider.minimum(), 0)
+            self.assertEqual(window._volume_slider.maximum(), 100)
+            self.assertEqual(window._volume_value.text(), "100%")
+            window._volume_slider.setValue(42)
+            self.app.processEvents()
+            self.assertEqual(window._volume_value.text(), "42%")
+            deadline = time.monotonic() + 1.0
+            while window._worker._music.volume_percent != 42 and time.monotonic() < deadline:
+                self.app.processEvents()
+                time.sleep(0.01)
+            self.assertEqual(window._worker._music.volume_percent, 42)
             self.assertEqual(
                 [window._instrument_selector.itemText(index)
                  for index in range(window._instrument_selector.count())],
                 ["Upright Piano", "Electric Piano", "Pad", "Electric Guitar"],
             )
-            self.assertEqual(window.height(), 190)
+            self.assertEqual(window.height(), 224)
             self.assertFalse(window._details.isVisible())
             self.assertEqual(window._more_button.text(), "⌄ More")
 
             window._more_button.click()
             self.app.processEvents()
-            self.assertEqual(window.height(), 280)
+            self.assertEqual(window.height(), 314)
             self.assertTrue(window._details.isVisible())
             self.assertEqual(window._more_button.text(), "^ Less")
 
@@ -44,12 +56,12 @@ class RagbaarWindowTests(unittest.TestCase):
             self.assertEqual(window.size().width(), 104)
             window._expand()
             self.app.processEvents()
-            self.assertEqual(window.height(), 280)
+            self.assertEqual(window.height(), 314)
             self.assertEqual(window.pos(), position)
 
             window._more_button.click()
             self.app.processEvents()
-            self.assertEqual(window.height(), 190)
+            self.assertEqual(window.height(), 224)
             self.assertFalse(window._details.isVisible())
         finally:
             window.close()

@@ -24,10 +24,12 @@ class _FakeAudio:
         self.note_ons: list[tuple[int, int, float]] = []
         self.instrument_selections: list[int] = []
         self.preset_selections: list[int] = []
+        self.master_volumes: list[float] = []
         self.note_offs: list[tuple[int, int]] = []
         self.first_note = threading.Event()
         self.held_note_on = threading.Event()
         self.held_note_off = threading.Event()
+        self.held_note_off_at: float | None = None
 
     def note_on(self, channel: int, note: int, velocity: float) -> bool:
         self.note_ons.append((channel, note, velocity))
@@ -39,6 +41,7 @@ class _FakeAudio:
     def note_off(self, channel: int, note: int) -> bool:
         self.note_offs.append((channel, note))
         if channel == 1 and note == 64:
+            self.held_note_off_at = time.monotonic()
             self.held_note_off.set()
         return True
 
@@ -48,6 +51,10 @@ class _FakeAudio:
 
     def select_soundfont_preset(self, preset: int) -> bool:
         self.preset_selections.append(preset)
+        return True
+
+    def set_master_volume(self, volume: float) -> bool:
+        self.master_volumes.append(volume)
         return True
 
     def all_notes_off(self) -> None:
@@ -69,10 +76,12 @@ class _HeldNoteGenerator:
 
 
 class MusicPlaybackTests(unittest.TestCase):
-    def test_tempo_defaults_to_60_and_can_change(self) -> None:
+    def test_tempo_and_volume_defaults_and_bounds(self) -> None:
         playback = MusicPlayback()
 
         self.assertEqual(playback.tempo_bpm, 60)
+        self.assertEqual(playback.volume_percent, 100)
+        self.assertEqual(playback.note_release_tail, 0.15)
         self.assertEqual(playback._clock_interval(playback.tempo_bpm), 0.25)
         self.assertAlmostEqual(MusicPlayback._velocity_for("typing_key"), 0.744)
         self.assertLessEqual(MusicPlayback._velocity_for("click_left"), 1.0)
@@ -83,6 +92,13 @@ class MusicPlaybackTests(unittest.TestCase):
         self.assertEqual(playback.tempo_bpm, playback.maximum_tempo_bpm)
         playback.set_tempo(999)
         self.assertEqual(playback.tempo_bpm, playback.maximum_tempo_bpm)
+
+        playback.set_volume(-1)
+        self.assertEqual(playback.volume_percent, 0)
+        playback.set_volume(55)
+        self.assertEqual(playback.volume_percent, 55)
+        playback.set_volume(101)
+        self.assertEqual(playback.volume_percent, 100)
 
     def test_held_key_note_only_ends_on_release(self) -> None:
         playback = MusicPlayback()
@@ -101,12 +117,17 @@ class MusicPlaybackTests(unittest.TestCase):
                 self.assertTrue(audio.held_note_on.wait(1.0))
                 time.sleep(0.08)
                 self.assertNotIn((1, 64), audio.note_offs)
+                released_at = time.monotonic()
                 playback._events.put_nowait(
                     _MusicInput("keyboard", "release", "VK_41", "typing_letter")
                 )
                 time.sleep(0.10)
                 self.assertNotIn((1, 64), audio.note_offs)
                 self.assertTrue(audio.held_note_off.wait(0.6))
+                held_note_off_at = audio.held_note_off_at
+                self.assertIsNotNone(held_note_off_at)
+                if held_note_off_at is not None:
+                    self.assertAlmostEqual(held_note_off_at - released_at, 0.15, delta=0.06)
         finally:
             playback._stop_event.set()
             thread.join(1.0)
@@ -167,11 +188,16 @@ class MusicPlaybackTests(unittest.TestCase):
         thread.start()
         try:
             self.assertTrue(audio.first_note.wait(1.0))
+            playback.set_volume(42)
+            deadline = time.monotonic() + 0.5
+            while 0.42 not in audio.master_volumes and time.monotonic() < deadline:
+                time.sleep(0.01)
         finally:
             playback._stop_event.set()
             thread.join(1.0)
 
         self.assertFalse(thread.is_alive())
+        self.assertEqual(audio.master_volumes, [1.0, 0.42])
         self.assertIn((1, 60, 0.744), audio.note_ons)
         self.assertIn((10, 60, 0.30), audio.note_ons)
         self.assertEqual(audio.instrument_selections, [1])

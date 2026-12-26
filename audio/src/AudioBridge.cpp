@@ -110,4 +110,13 @@ RAGBAAR_AUDIO_API int ragbaar_audio_select_soundfont_preset(void* handle, int pr
 
     return static_cast<ragbaar::audio::AudioEngine*>(handle)->selectSoundFontPreset(preset) ? 1 : 0;
 }
+
+RAGBAAR_AUDIO_API int ragbaar_audio_set_master_volume(void* handle, float volume) noexcept
+{
+    if (handle == nullptr)
+        return 0;
+
+    static_cast<ragbaar::audio::AudioEngine*>(handle)->setMasterVolume(volume);
+    return 1;
+}
 }

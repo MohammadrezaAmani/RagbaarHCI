@@ -42,12 +42,14 @@ or click. Use **More** to show status, privacy details, and active triggers;
 **Less** returns to the compact view. Pop909 starts with a generated melody cue
 and accompaniment as soon as its model/audio are ready. It runs on a
 60 BPM sixteenth-note grid by default; adjust tempo live from 50–120 BPM with the
-overlay slider. Choose Upright Piano, Electric Piano, Pad, or Electric Guitar
-from the instrument menu. Melody velocity is boosted while accompaniment remains
-softer. New triggers
-guide the melody while accompaniment continues. Mouse movement is sampled at
+overlay slider. Set the app-wide playback volume independently with the
+volume slider (0–100%, default 100%). Choose Upright Piano, Electric Piano, Pad,
+or Electric Guitar from the instrument menu. Melody velocity is boosted while
+accompaniment remains softer. New triggers guide the melody while accompaniment
+continues. Mouse movement is sampled at
 80 ms, ignores under-18 px jitter, groups motion into eight directions, and only
-re-triggers after a confirmed turn. Scroll pulses trigger short notes. **Pause
+re-triggers after a confirmed turn. Released melody notes sustain for 150 ms;
+scroll notes release after 350 ms without further scroll activity. **Pause
 listening** stops capture, inference, and playback; collapsing the overlay does
 not interrupt them. Closing the window stops listeners and the music worker.
 
