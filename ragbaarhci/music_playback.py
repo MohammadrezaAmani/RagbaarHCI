@@ -110,16 +110,32 @@ class Pop909Generator:
                 frame[selected] = 1.0
 
         accompaniment = probabilities[self.accompaniment_slice]
-        pool_size = min(len(accompaniment), 10)
-        pool = np.argpartition(accompaniment, -pool_size)[-pool_size:]
-        pool = pool[accompaniment[pool] > 0.4]
-        if len(pool):
-            active = self._rng.random(len(pool)) < accompaniment[pool]
-            frame[88 + pool[active]] = 1.0
+        accompaniment_pitches = self._sample_accompaniment(accompaniment)
+        frame[88 + accompaniment_pitches] = 1.0
 
         self._seed[:-1] = self._seed[1:]
         self._seed[-1] = frame
         return frame
+
+    def _sample_accompaniment(self, probabilities: np.ndarray) -> np.ndarray:
+        pool_size = min(len(probabilities), 10)
+        pool = np.argpartition(probabilities, -pool_size)[-pool_size:]
+        pool = pool[probabilities[pool] > 0.4]
+        if len(pool):
+            active = self._rng.random(len(pool)) < probabilities[pool]
+            selected = pool[active]
+        else:
+            selected = np.empty(0, dtype=np.int64)
+
+        if selected.size == 0:
+            fallback_count = min(2, len(probabilities))
+            previous = np.flatnonzero(self._seed[-1, self.accompaniment_slice] > 0)
+            if previous.size:
+                selected = previous[:fallback_count]
+            else:
+                selected = np.argpartition(probabilities, -fallback_count)[-fallback_count:]
+
+        return selected
 
 
 class JuceAudioBridge:
