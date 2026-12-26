@@ -14,7 +14,8 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QComboBox, QDialog, QFrame, QGraphicsOpacityEffect,
-    QHBoxLayout, QLabel, QMenu, QPushButton, QSlider, QSystemTrayIcon,
+    QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QMenu, QPushButton, QSlider,
+    QSystemTrayIcon,
     QVBoxLayout, QWidget,
 )
 
@@ -143,8 +144,8 @@ class _LogoOrb(QPushButton):
         self.edge = "left"
         self.setFixedSize(54, 54)
         self.setCursor(Qt.CursorShape.OpenHandCursor)
-        self.setAccessibleName("Ragbaar controls")
-        self.setToolTip("Ragbaar · drag to move")
+        self.setAccessibleName("RagbaarHCI")
+        self.setToolTip("RagbaarHCI")
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
     def paintEvent(self, _event) -> None:
@@ -270,7 +271,7 @@ class RagbaarWindow(QWidget):
     instrument_requested = Signal(int)
     volume_requested = Signal(int)
 
-    ORB_SIZE = 50
+    ORB_SIZE = 54
     CONTROL_GAP = 9
     EDGE_GAP = 9
 
@@ -379,6 +380,23 @@ class RagbaarWindow(QWidget):
 
         self._orb = _LogoOrb(self._brand_pixmap, self)
         self._orb.installEventFilter(self)
+        self._orb_glow = QGraphicsDropShadowEffect(self._orb)
+        self._orb_glow.setOffset(0, 0)
+        self._orb_glow.setBlurRadius(0)
+        self._orb_glow.setColor(QColor(139, 226, 183, 220))
+        self._orb.setGraphicsEffect(self._orb_glow)
+        self._orb_glow_timer = QTimer(self)
+        self._orb_glow_timer.setSingleShot(True)
+        self._orb_glow_timer.setInterval(700)
+        self._orb_glow_timer.timeout.connect(self._start_orb_glow)
+        self._orb_glow_timer.start()
+        self._orb_glow_animation = QPropertyAnimation(
+            self._orb_glow, b"blurRadius", self,
+        )
+        self._orb_glow_animation.setStartValue(0)
+        self._orb_glow_animation.setEndValue(18)
+        self._orb_glow_animation.setDuration(900)
+        self._orb_glow_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._controls = QWidget(self)
         self._controls.setObjectName("dockControls")
         self._controls_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight, self._controls)
@@ -409,17 +427,21 @@ class RagbaarWindow(QWidget):
         self._volume_layout.addWidget(self._volume_icon)
         self._volume_layout.addWidget(self._volume_slider, 1)
 
-        self._toggle_button = self._make_icon_button(self._dock_icons["play"], "Start listening")
+        self._toggle_button = self._make_icon_button(
+            self._dock_icons["play"], "play/pause",
+        )
         self._toggle_button.clicked.connect(self._toggle_listening)
         self._settings_button = self._make_icon_button(
-            self._dock_icons["settings"], "Open tempo, instrument and status settings",
+            self._dock_icons["settings"], "settings",
         )
         self._settings_button.clicked.connect(self._toggle_settings)
         self._minimize_button = self._make_icon_button(
-            self._dock_icons["minimize"], "Minimize to system tray",
+            self._dock_icons["minimize"], "minimize to tray",
         )
         self._minimize_button.clicked.connect(self._minimize_to_tray)
-        self._close_button = self._make_icon_button(self._dock_icons["close"], "Close Ragbaar")
+        self._close_button = self._make_icon_button(
+            self._dock_icons["close"], "exit",
+        )
         self._close_button.clicked.connect(self.close)
         self._controls_layout.addWidget(self._volume_capsule)
         self._controls_layout.addWidget(self._toggle_button)
@@ -469,6 +491,10 @@ class RagbaarWindow(QWidget):
     def _apply_style(self) -> None:
         self.setStyleSheet(stylesheet())
         self._settings.setStyleSheet(stylesheet())
+
+    @Slot()
+    def _start_orb_glow(self) -> None:
+        self._orb_glow_animation.start()
 
     @Slot(int)
     def _update_volume_icon(self, percent: int) -> None:
@@ -755,12 +781,10 @@ class RagbaarWindow(QWidget):
         if self._listening_requested:
             self._listening_requested = False
             self._toggle_button.setEnabled(False)
-            self._toggle_button.setToolTip("Pausing listening…")
             self.stop_requested.emit()
         else:
             self._listening_requested = True
             self._toggle_button.setEnabled(False)
-            self._toggle_button.setToolTip("Starting listening…")
             self.start_requested.emit()
 
     @Slot()
@@ -820,8 +844,8 @@ class RagbaarWindow(QWidget):
         self._toggle_button.setIcon(QIcon(
             self._dock_icons["pause" if listening else "play"]
         ))
-        self._toggle_button.setToolTip("Pause listening" if listening else "Start listening")
-        self._toggle_button.setAccessibleName(self._toggle_button.toolTip())
+        self._toggle_button.setToolTip("play/pause")
+        self._toggle_button.setAccessibleName("play/pause")
         self._settings.status_text.setText(message)
         if not listening:
             self._active_triggers.clear()
