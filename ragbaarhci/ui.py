@@ -5,8 +5,8 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import (
-    QEasingCurve, QEvent, QObject, QPoint, QPropertyAnimation, QSize, QThread,
-    QTimer, Qt, Signal, Slot,
+    QAbstractAnimation, QEasingCurve, QEvent, QObject, QPoint, QParallelAnimationGroup,
+    QPropertyAnimation, QRect, QSize, QThread, QTimer, Qt, Signal, Slot,
 )
 from PySide6.QtGui import (
     QCloseEvent, QColor, QIcon, QImageReader, QLinearGradient, QMouseEvent,
@@ -345,7 +345,7 @@ class RagbaarWindow(QWidget):
         self._orb.installEventFilter(self)
         self._controls = QWidget(self)
         self._controls.setObjectName("dockControls")
-        self._controls_layout = QHBoxLayout(self._controls)
+        self._controls_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight, self._controls)
         self._controls_layout.setContentsMargins(9, 9, 9, 9)
         self._controls_layout.setSpacing(8)
 
@@ -378,7 +378,6 @@ class RagbaarWindow(QWidget):
         self._settings_button = self._make_icon_button("⚙", "Open tempo, instrument and status settings")
         self._settings_button.clicked.connect(self._toggle_settings)
         self._close_button = self._make_icon_button("×", "Close Ragbaar")
-        self._close_button.setObjectName("closeButton")
         self._close_button.clicked.connect(self.close)
         self._controls_layout.addWidget(self._volume_capsule)
         self._controls_layout.addWidget(self._toggle_button)
@@ -392,9 +391,21 @@ class RagbaarWindow(QWidget):
         self._controls_opacity = QGraphicsOpacityEffect(self._controls)
         self._controls_opacity.setOpacity(0.0)
         self._controls.setGraphicsEffect(self._controls_opacity)
-        self._controls_animation = QPropertyAnimation(self._controls_opacity, b"opacity", self)
-        self._controls_animation.setDuration(190)
-        self._controls_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._controls_opacity_animation = QPropertyAnimation(
+            self._controls_opacity, b"opacity", self,
+        )
+        self._controls_geometry_animation = QPropertyAnimation(
+            self._controls, b"geometry", self,
+        )
+        self._controls_animation = QParallelAnimationGroup(self)
+        for animation in (
+            self._controls_opacity_animation,
+            self._controls_geometry_animation,
+        ):
+            animation.setDuration(260)
+            animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._controls_animation.addAnimation(self._controls_opacity_animation)
+        self._controls_animation.addAnimation(self._controls_geometry_animation)
         self._snap_animation = QPropertyAnimation(self, b"pos", self)
         self._snap_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
 
@@ -417,44 +428,56 @@ class RagbaarWindow(QWidget):
         self._settings.setStyleSheet(stylesheet())
 
     def _layout_for_edge(self) -> None:
-        vertical_dock = self._edge in ("top", "bottom")
+        vertical_controls = self._edge in ("left", "right")
         self._root.setDirection(
-            QBoxLayout.Direction.TopToBottom if vertical_dock
+            QBoxLayout.Direction.TopToBottom if vertical_controls
             else QBoxLayout.Direction.LeftToRight
         )
         self._root.removeWidget(self._orb)
         self._root.removeWidget(self._controls)
-        self._controls_layout.setDirection(
-            QBoxLayout.Direction.RightToLeft if self._edge == "right"
-            else QBoxLayout.Direction.LeftToRight
-        )
-        if self._edge in ("left", "right"):
+        if vertical_controls:
+            self._controls_layout.setDirection(QBoxLayout.Direction.TopToBottom)
             self._volume_layout.setDirection(QBoxLayout.Direction.TopToBottom)
             self._volume_capsule.setFixedSize(56, 132)
-            self._volume_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self._volume_slider.setOrientation(Qt.Orientation.Vertical)
             self._volume_slider.setFixedHeight(70)
-            self._volume_value.setMinimumWidth(38)
-            self._volume_value.setText(f"{self._volume_slider.value()}%")
-            if self._edge == "left":
-                self._root.addWidget(self._orb, 0, Qt.AlignmentFlag.AlignVCenter)
-                self._root.addWidget(self._controls, 0, Qt.AlignmentFlag.AlignVCenter)
-            else:
-                self._root.addWidget(self._controls, 0, Qt.AlignmentFlag.AlignVCenter)
-                self._root.addWidget(self._orb, 0, Qt.AlignmentFlag.AlignVCenter)
         else:
+            self._controls_layout.setDirection(QBoxLayout.Direction.LeftToRight)
             self._volume_layout.setDirection(QBoxLayout.Direction.LeftToRight)
             self._volume_capsule.setFixedSize(150, 50)
-            self._volume_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self._volume_slider.setOrientation(Qt.Orientation.Horizontal)
             self._volume_slider.setFixedHeight(24)
-            self._volume_value.setMinimumWidth(38)
-            if self._edge == "top":
-                self._root.addWidget(self._orb, 0, Qt.AlignmentFlag.AlignHCenter)
-                self._root.addWidget(self._controls, 0, Qt.AlignmentFlag.AlignHCenter)
+        self._volume_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._volume_value.setMinimumWidth(38)
+        self._volume_value.setText(f"{self._volume_slider.value()}%")
+
+        self._root.invalidate()
+        self._root.activate()
+        self.adjustSize()
+        screen = self._available_geometry()
+        anchor = self._orb.mapToGlobal(QPoint(0, 0))
+        if vertical_controls:
+            before = anchor.y() - screen.top() > screen.bottom() - anchor.y()
+            if before:
+                self._controls_layout.setDirection(QBoxLayout.Direction.BottomToTop)
+                self._root.addWidget(self._controls, 0, Qt.AlignmentFlag.AlignLeft if self._edge == "left" else Qt.AlignmentFlag.AlignRight)
+                self._root.addWidget(self._orb, 0, Qt.AlignmentFlag.AlignLeft if self._edge == "left" else Qt.AlignmentFlag.AlignRight)
             else:
-                self._root.addWidget(self._controls, 0, Qt.AlignmentFlag.AlignHCenter)
-                self._root.addWidget(self._orb, 0, Qt.AlignmentFlag.AlignHCenter)
+                self._controls_layout.setDirection(QBoxLayout.Direction.TopToBottom)
+                self._root.addWidget(self._orb, 0, Qt.AlignmentFlag.AlignLeft if self._edge == "left" else Qt.AlignmentFlag.AlignRight)
+                self._root.addWidget(self._controls, 0, Qt.AlignmentFlag.AlignLeft if self._edge == "left" else Qt.AlignmentFlag.AlignRight)
+        else:
+            before = anchor.x() - screen.left() > screen.right() - anchor.x()
+            if before:
+                self._controls_layout.setDirection(QBoxLayout.Direction.RightToLeft)
+                self._root.setDirection(QBoxLayout.Direction.RightToLeft)
+                self._root.addWidget(self._controls, 0, Qt.AlignmentFlag.AlignTop if self._edge == "top" else Qt.AlignmentFlag.AlignBottom)
+                self._root.addWidget(self._orb, 0, Qt.AlignmentFlag.AlignTop if self._edge == "top" else Qt.AlignmentFlag.AlignBottom)
+            else:
+                self._controls_layout.setDirection(QBoxLayout.Direction.LeftToRight)
+                self._root.setDirection(QBoxLayout.Direction.LeftToRight)
+                self._root.addWidget(self._orb, 0, Qt.AlignmentFlag.AlignTop if self._edge == "top" else Qt.AlignmentFlag.AlignBottom)
+                self._root.addWidget(self._controls, 0, Qt.AlignmentFlag.AlignTop if self._edge == "top" else Qt.AlignmentFlag.AlignBottom)
         self._orb.edge = self._edge
         self._orb.update()
         self._controls.setVisible(self._expanded)
@@ -479,14 +502,18 @@ class RagbaarWindow(QWidget):
             if event.type() == QEvent.Type.MouseButtonPress:
                 mouse_event = event
                 if isinstance(mouse_event, QMouseEvent) and mouse_event.button() == Qt.MouseButton.LeftButton:
-                    self._drag_offset = mouse_event.globalPosition().toPoint() - self.frameGeometry().topLeft()
-                    self._drag_start = mouse_event.globalPosition().toPoint()
+                    point = mouse_event.globalPosition().toPoint()
+                    orb_anchor = self._orb.mapToGlobal(QPoint(0, 0))
+                    self._drag_offset = point - orb_anchor
+                    self._drag_start = point
+                    self._close_for_drag(orb_anchor)
                     self._orb.setCursor(Qt.CursorShape.ClosedHandCursor)
                     return True
             elif event.type() == QEvent.Type.MouseMove and self._drag_offset is not None:
                 mouse_event = event
                 if isinstance(mouse_event, QMouseEvent) and mouse_event.buttons() & Qt.MouseButton.LeftButton:
-                    self.move(mouse_event.globalPosition().toPoint() - self._drag_offset)
+                    orb_position = mouse_event.globalPosition().toPoint() - self._drag_offset
+                    self.move(orb_position - self._orb.pos())
                     return True
             elif event.type() == QEvent.Type.MouseButtonRelease and self._drag_offset is not None:
                 mouse_event = event
@@ -497,6 +524,8 @@ class RagbaarWindow(QWidget):
                 self._orb.setCursor(Qt.CursorShape.OpenHandCursor)
                 if moved:
                     self._snap_to_nearest_edge(point)
+                else:
+                    self._expand()
                 return True
         return super().eventFilter(watched, event)
 
@@ -504,15 +533,17 @@ class RagbaarWindow(QWidget):
         screen = QApplication.screenAt(self.frameGeometry().center()) or QApplication.primaryScreen()
         return screen.availableGeometry()
 
-    def _position_collapsed(self, initial: bool = False) -> None:
+    def _position_collapsed(self, initial: bool = False, anchor: QPoint | None = None) -> None:
+        if anchor is None and not initial:
+            anchor = self._orb.mapToGlobal(QPoint(0, 0))
         self._expanded = False
         self._controls.hide()
         self._resize_layout()
-        screen = QApplication.primaryScreen().availableGeometry()
         if initial:
+            screen = QApplication.primaryScreen().availableGeometry()
             self.move(screen.left(), screen.center().y() - self.ORB_SIZE // 2)
-        else:
-            self._place_at_edge(screen)
+        elif anchor is not None:
+            self.move(anchor - self._orb.pos())
 
     def _edge_position(self, screen) -> QPoint:
         if self._edge == "left":
@@ -536,33 +567,67 @@ class RagbaarWindow(QWidget):
     def _expand(self) -> None:
         if self._shutdown_requested or self._expanded:
             return
+        if self._snap_animation.state() != QAbstractAnimation.State.Stopped:
+            target = self._snap_animation.endValue()
+            self._snap_animation.stop()
+            if isinstance(target, QPoint):
+                self.move(target)
         self._leave_timer.stop()
+        was_visible = self._controls.isVisible()
+        start_global = QRect(
+            self._controls.mapToGlobal(QPoint(0, 0)), self._controls.size(),
+        ) if was_visible else None
+        anchor = self._orb.mapToGlobal(QPoint(0, 0))
+        start_opacity = self._controls_opacity.opacity() if was_visible else 0.0
+
         self._expanded = True
         self._layout_for_edge()
-        self._controls.show()
         self._resize_layout()
-        screen = self._available_geometry()
-        self._place_at_edge(screen)
+        self.move(anchor - self._orb.pos())
+        end_geometry = self._controls.geometry()
+        if start_global is None:
+            start_geometry = QRect(self._orb.pos(), QSize(self.ORB_SIZE, self.ORB_SIZE))
+        else:
+            start_geometry = QRect(
+                self.mapFromGlobal(start_global.topLeft()), start_global.size(),
+            )
         self._controls_animation.stop()
-        self._controls_animation.setStartValue(self._controls_opacity.opacity())
-        self._controls_animation.setEndValue(1.0)
+        self._controls.setGeometry(start_geometry)
+        self._controls.show()
+        self._controls_opacity.setOpacity(start_opacity)
+        self._controls_geometry_animation.setStartValue(start_geometry)
+        self._controls_geometry_animation.setEndValue(end_geometry)
+        self._controls_opacity_animation.setStartValue(start_opacity)
+        self._controls_opacity_animation.setEndValue(1.0)
         self._controls_animation.start()
 
     def _collapse(self) -> None:
         if not self._expanded or self._settings.isVisible():
             return
         self._expanded = False
+        anchor = self._orb.mapToGlobal(QPoint(0, 0))
         self._controls_animation.stop()
-        self._controls_animation.setStartValue(self._controls_opacity.opacity())
-        self._controls_animation.setEndValue(0.0)
+        self._controls_geometry_animation.setStartValue(self._controls.geometry())
+        self._controls_geometry_animation.setEndValue(
+            QRect(self._orb.pos(), QSize(self.ORB_SIZE, self.ORB_SIZE)),
+        )
+        self._controls_opacity_animation.setStartValue(self._controls_opacity.opacity())
+        self._controls_opacity_animation.setEndValue(0.0)
         self._controls_animation.start()
-        QTimer.singleShot(195, self._finish_collapse)
+        QTimer.singleShot(270, lambda: self._finish_collapse(anchor))
 
-    def _finish_collapse(self) -> None:
+    def _finish_collapse(self, anchor: QPoint | None = None) -> None:
         if self._expanded:
             return
-        self._controls.hide()
-        self._position_collapsed()
+        self._position_collapsed(anchor=anchor)
+
+    def _close_for_drag(self, anchor: QPoint) -> None:
+        self._leave_timer.stop()
+        self._snap_animation.stop()
+        self._settings.hide()
+        self._controls_animation.stop()
+        self._controls_opacity.setOpacity(0.0)
+        self._position_collapsed(anchor=anchor)
 
     def _snap_to_nearest_edge(self, global_point: QPoint) -> None:
         screen = QApplication.screenAt(global_point) or QApplication.primaryScreen()

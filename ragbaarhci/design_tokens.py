@@ -129,7 +129,7 @@ def stylesheet() -> str:
         }}
         QPushButton#dockButton:pressed {{ background: rgba(106, 127, 150, 235); }}
         QPushButton#dockButton:focus {{ border: 2px solid {color['focus']}; }}
-        QPushButton#closeButton:hover {{ background: {color['danger_hover']}; color: white; }}
+
         QFrame#volumeCapsule QSlider::groove:vertical {{
             background: #35404d; width: 4px; border-radius: 2px;
         }}

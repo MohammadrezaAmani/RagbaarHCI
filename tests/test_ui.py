@@ -5,7 +5,7 @@ import time
 import unittest
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QBoxLayout
 
 from ragbaarhci.ui import RagbaarWindow
 
@@ -21,6 +21,13 @@ class RagbaarWindowTests(unittest.TestCase):
         window.show()
         self.app.processEvents()
         return window
+
+    def wait_for_animation(self, window: RagbaarWindow) -> None:
+        deadline = time.monotonic() + 0.5
+        while window._controls_animation.state().value != 0 and time.monotonic() < deadline:
+            self.app.processEvents()
+            time.sleep(0.01)
+        self.app.processEvents()
 
     def close_window(self, window: RagbaarWindow) -> None:
         window.close()
@@ -39,10 +46,19 @@ class RagbaarWindowTests(unittest.TestCase):
             self.assertEqual(window._edge, "left")
             self.assertFalse(window._brand_pixmap.isNull())
             self.assertEqual(window._orb.accessibleName(), "Ragbaar controls")
+            self.assertEqual(window._close_button.objectName(), "dockButton")
 
+            orb_position = window._orb.mapToGlobal(window._orb.rect().topLeft())
             window._expand()
             self.app.processEvents()
             self.assertTrue(window._controls.isVisible())
+            self.assertEqual(window._orb.mapToGlobal(window._orb.rect().topLeft()), orb_position)
+            self.assertEqual(window._root.direction(), QBoxLayout.Direction.TopToBottom)
+            self.wait_for_animation(window)
+            self.assertTrue(
+                window._controls.geometry().bottom() <= window._orb.geometry().top()
+                or window._controls.geometry().top() >= window._orb.geometry().bottom()
+            )
             self.assertEqual(window._volume_slider.orientation(), Qt.Orientation.Vertical)
             self.assertEqual(window._volume_capsule.size().width(), 56)
             self.assertEqual(window._volume_capsule.size().height(), 132)
@@ -66,11 +82,19 @@ class RagbaarWindowTests(unittest.TestCase):
             window._edge = "top"
             window._layout_for_edge()
             window._expanded = False
+            orb_position = window._orb.mapToGlobal(window._orb.rect().topLeft())
             window._expand()
             self.app.processEvents()
             self.assertEqual(window._volume_slider.orientation(), Qt.Orientation.Horizontal)
             self.assertEqual(window._volume_capsule.size().width(), 150)
             self.assertEqual(window._volume_capsule.size().height(), 50)
+            self.assertEqual(window._orb.mapToGlobal(window._orb.rect().topLeft()), orb_position)
+            self.assertEqual(window._root.direction(), QBoxLayout.Direction.LeftToRight)
+            self.wait_for_animation(window)
+            self.assertTrue(
+                window._controls.geometry().right() <= window._orb.geometry().left()
+                or window._controls.geometry().left() >= window._orb.geometry().right()
+            )
 
             window._toggle_settings()
             self.app.processEvents()
@@ -84,6 +108,12 @@ class RagbaarWindowTests(unittest.TestCase):
             )
             self.assertEqual(window._settings.status_text.text(), "Paused")
             self.assertEqual(window._settings.trigger_text.text(), "No active triggers")
+            orb_position = window._orb.mapToGlobal(window._orb.rect().topLeft())
+            window._close_for_drag(orb_position)
+            self.assertFalse(window._controls.isVisible())
+            self.assertFalse(window._settings.isVisible())
+            self.assertEqual(window.size().width(), 50)
+            self.assertEqual(window._orb.mapToGlobal(window._orb.rect().topLeft()), orb_position)
         finally:
             self.close_window(window)
 
