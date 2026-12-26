@@ -27,6 +27,8 @@ class RagbaarWindowTests(unittest.TestCase):
             self.assertEqual(window._volume_slider.minimum(), 0)
             self.assertEqual(window._volume_slider.maximum(), 100)
             self.assertEqual(window._volume_value.text(), "100%")
+            self.assertFalse(window.windowIcon().isNull())
+            self.assertFalse(window._brand_mark.pixmap().isNull())
             window._volume_slider.setValue(42)
             self.app.processEvents()
             self.assertEqual(window._volume_value.text(), "42%")
@@ -40,28 +42,28 @@ class RagbaarWindowTests(unittest.TestCase):
                  for index in range(window._instrument_selector.count())],
                 ["Upright Piano", "Electric Piano", "Pad", "Electric Guitar"],
             )
-            self.assertEqual(window.height(), 224)
+            self.assertEqual(window.height(), 250)
             self.assertFalse(window._details.isVisible())
             self.assertEqual(window._more_button.text(), "⌄ More")
 
             window._more_button.click()
             self.app.processEvents()
-            self.assertEqual(window.height(), 314)
+            self.assertEqual(window.height(), 360)
             self.assertTrue(window._details.isVisible())
             self.assertEqual(window._more_button.text(), "^ Less")
 
             position = window.pos()
             window._collapse()
             self.app.processEvents()
-            self.assertEqual(window.size().width(), 104)
-            window._expand()
+            self.assertEqual(window.size().width(), 118)
+            window._expand_button.click()
             self.app.processEvents()
-            self.assertEqual(window.height(), 314)
+            self.assertEqual(window.height(), 360)
             self.assertEqual(window.pos(), position)
 
             window._more_button.click()
             self.app.processEvents()
-            self.assertEqual(window.height(), 224)
+            self.assertEqual(window.height(), 250)
             self.assertFalse(window._details.isVisible())
         finally:
             window.close()

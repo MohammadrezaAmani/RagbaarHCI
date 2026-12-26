@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import signal
 import time
+from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QThread, QTimer, Qt, Signal, Slot
-from PySide6.QtGui import QCloseEvent, QMouseEvent
+from PySide6.QtCore import QEvent, QObject, QPoint, QSize, QThread, QTimer, Qt, Signal, Slot
+from PySide6.QtGui import QCloseEvent, QIcon, QImageReader, QMouseEvent, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -17,6 +18,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ragbaarhci.design_tokens import COLORS, SPACING, stylesheet
 from ragbaarhci.input_capture import CapturedInput, InputCapture
 from ragbaarhci.music_playback import MusicPlayback
 
@@ -156,7 +158,13 @@ class RagbaarWindow(QWidget):
             | Qt.WindowType.Tool
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setFixedSize(390, 224)
+        icons_dir = Path(__file__).resolve().parent / "assets" / "icons"
+        app_icon = self._load_asset_pixmap(icons_dir / "RagbaarIcon.png", 256)
+        self.setWindowIcon(QIcon(app_icon))
+        self._brand_pixmap = self._load_asset_pixmap(
+            icons_dir / "RagbaarIcon White.png", 256,
+        )
+        self.setFixedSize(420, 250)
         self._build_ui()
         self._apply_style()
         self._install_drag_targets()
@@ -187,6 +195,17 @@ class RagbaarWindow(QWidget):
         self._thread.finished.connect(self._finish_close)
         self._thread.start()
 
+    @staticmethod
+    def _load_asset_pixmap(path: Path, max_dimension: int) -> QPixmap:
+        reader = QImageReader(str(path))
+        source_size = reader.size()
+        if not source_size.isEmpty():
+            reader.setScaledSize(source_size.scaled(
+                QSize(max_dimension, max_dimension),
+                Qt.AspectRatioMode.KeepAspectRatio,
+            ))
+        return QPixmap.fromImage(reader.read())
+
     def _build_ui(self) -> None:
         self._surface = QFrame(self)
         self._surface.setObjectName("surface")
@@ -195,17 +214,27 @@ class RagbaarWindow(QWidget):
         root.addWidget(self._surface)
 
         surface_layout = QVBoxLayout(self._surface)
-        surface_layout.setContentsMargins(18, 15, 18, 17)
-        surface_layout.setSpacing(12)
+        surface_layout.setContentsMargins(
+            SPACING["window"], SPACING["section"],
+            SPACING["window"], SPACING["panel"],
+        )
+        surface_layout.setSpacing(SPACING["section"])
 
         self._title_bar = QWidget()
         title_layout = QHBoxLayout(self._title_bar)
         title_layout.setContentsMargins(0, 0, 0, 0)
-        title_layout.setSpacing(8)
+        title_layout.setSpacing(SPACING["control"])
 
-        self._brand_mark = QLabel("R")
+        self._brand_mark = QLabel()
         self._brand_mark.setObjectName("brandMark")
+        self._brand_mark.setFixedSize(46, 32)
         self._brand_mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._brand_mark.setPixmap(self._brand_pixmap.scaled(
+            44, 30,
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        ))
+        self._brand_mark.setToolTip("Ragbaar")
         self._brand = QLabel("RAGBAAR")
         self._brand.setObjectName("brand")
         self._subtitle = QLabel("HCI")
@@ -223,6 +252,9 @@ class RagbaarWindow(QWidget):
         title_layout.addWidget(self._collapse_button)
         title_layout.addWidget(self._close_button)
         surface_layout.addWidget(self._title_bar)
+        self._tagline = QLabel("A soundscape shaped by your flow")
+        self._tagline.setObjectName("tagline")
+        surface_layout.addWidget(self._tagline)
 
         self._details = QWidget()
         details_layout = QVBoxLayout(self._details)
@@ -240,10 +272,17 @@ class RagbaarWindow(QWidget):
         self._status_row.addStretch(1)
         details_layout.addLayout(self._status_row)
 
+        self._control_panel = QFrame()
+        self._control_panel.setObjectName("controlPanel")
+        control_layout = QVBoxLayout(self._control_panel)
+        control_layout.setContentsMargins(14, 10, 14, 10)
+        control_layout.setSpacing(SPACING["control"])
+
         tempo_row = QHBoxLayout()
-        tempo_row.setSpacing(9)
+        tempo_row.setSpacing(SPACING["control"])
         tempo_heading = QLabel("TEMPO")
         tempo_heading.setObjectName("eyebrow")
+        tempo_heading.setFixedWidth(52)
         self._tempo_slider = QSlider(Qt.Orientation.Horizontal)
         self._tempo_slider.setRange(
             MusicPlayback.minimum_tempo_bpm,
@@ -259,17 +298,24 @@ class RagbaarWindow(QWidget):
         self._tempo_slider.valueChanged.connect(self._update_tempo_label)
         self._tempo_slider.valueChanged.connect(self.tempo_requested)
         self._tempo_value = QLabel(f"{MusicPlayback.default_tempo_bpm} BPM")
-        self._tempo_value.setObjectName("tempoValue")
+        self._tempo_value.setObjectName("controlValue")
         self._tempo_value.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         tempo_row.addWidget(tempo_heading)
         tempo_row.addWidget(self._tempo_slider, 1)
         tempo_row.addWidget(self._tempo_value)
-        surface_layout.addLayout(tempo_row)
+        control_layout.addLayout(tempo_row)
+
+        separator = QFrame(self._control_panel)
+        separator.setObjectName("controlSeparator")
+        separator.setFrameShape(QFrame.Shape.HLine)
+        separator.setFixedHeight(1)
+        control_layout.addWidget(separator)
 
         volume_row = QHBoxLayout()
-        volume_row.setSpacing(9)
+        volume_row.setSpacing(SPACING["control"])
         volume_heading = QLabel("VOLUME")
         volume_heading.setObjectName("eyebrow")
+        volume_heading.setFixedWidth(52)
         self._volume_slider = QSlider(Qt.Orientation.Horizontal)
         self._volume_slider.setRange(0, 100)
         self._volume_slider.setValue(100)
@@ -280,12 +326,13 @@ class RagbaarWindow(QWidget):
         self._volume_slider.valueChanged.connect(self._update_volume_label)
         self._volume_slider.valueChanged.connect(self.volume_requested)
         self._volume_value = QLabel("100%")
-        self._volume_value.setObjectName("tempoValue")
+        self._volume_value.setObjectName("controlValue")
         self._volume_value.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         volume_row.addWidget(volume_heading)
         volume_row.addWidget(self._volume_slider, 1)
         volume_row.addWidget(self._volume_value)
-        surface_layout.addLayout(volume_row)
+        control_layout.addLayout(volume_row)
+        surface_layout.addWidget(self._control_panel)
 
         self._event_card = QFrame()
         self._event_card.setObjectName("eventCard")
@@ -307,15 +354,19 @@ class RagbaarWindow(QWidget):
         self._details.hide()
 
         footer = QHBoxLayout()
-        footer.setSpacing(10)
+        footer.setSpacing(SPACING["tight"])
         self._more_button = QPushButton("⌄ More")
         self._more_button.setObjectName("moreButton")
         self._more_button.setToolTip("Show status and active triggers")
         self._more_button.clicked.connect(self._toggle_details)
+        self._more_button.setFixedWidth(72)
         footer.addWidget(self._more_button)
+        sound_heading = QLabel("SOUND")
+        sound_heading.setObjectName("eyebrow")
+        footer.addWidget(sound_heading)
         self._instrument_selector = QComboBox()
         self._instrument_selector.setObjectName("instrumentSelector")
-        self._instrument_selector.setFixedWidth(132)
+        self._instrument_selector.setFixedWidth(126)
         self._instrument_selector.setAccessibleName("Generated instrument")
         self._instrument_selector.setToolTip("Choose the sound used for generated notes")
         for name, _engine_index, _preset in MusicPlayback.instrument_options:
@@ -332,11 +383,18 @@ class RagbaarWindow(QWidget):
         self._collapsed = QWidget(self)
         self._collapsed.setObjectName("collapsed")
         compact_layout = QHBoxLayout(self._collapsed)
-        compact_layout.setContentsMargins(9, 7, 9, 7)
-        compact_layout.setSpacing(7)
-        self._compact_mark = QLabel("R")
+        compact_layout.setContentsMargins(10, 8, 10, 8)
+        compact_layout.setSpacing(SPACING["tight"])
+        self._compact_mark = QLabel()
         self._compact_mark.setObjectName("compactMark")
+        self._compact_mark.setFixedSize(42, 30)
         self._compact_mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._compact_mark.setPixmap(self._brand_pixmap.scaled(
+            40, 28,
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        ))
+        self._compact_mark.setToolTip("RagbaarHCI")
         self._compact_dot = QLabel("●")
         self._compact_dot.setObjectName("compactDot")
         compact_layout.addWidget(self._compact_mark)
@@ -352,82 +410,12 @@ class RagbaarWindow(QWidget):
     def _make_control_button(text: str, tooltip: str) -> QPushButton:
         button = QPushButton(text)
         button.setObjectName("windowControl")
-        button.setFixedSize(27, 27)
+        button.setFixedSize(30, 30)
         button.setToolTip(tooltip)
         return button
 
     def _apply_style(self) -> None:
-        self.setStyleSheet(
-            """
-            QWidget { color: #e8edf5; font-family: 'Segoe UI'; }
-            QFrame#surface, QWidget#collapsed {
-                background-color: rgba(19, 25, 35, 244);
-                border: 1px solid rgba(105, 126, 153, 110);
-                border-radius: 16px;
-            }
-            QLabel#brandMark, QLabel#compactMark {
-                background: #83e0b1; color: #14251e; border-radius: 9px;
-                font-size: 15px; font-weight: 800;
-            }
-            QLabel#brandMark { min-width: 29px; max-width: 29px; min-height: 29px; max-height: 29px; }
-            QLabel#compactMark { min-width: 33px; max-width: 33px; min-height: 33px; max-height: 33px; }
-            QLabel#brand { font-size: 13px; font-weight: 800; letter-spacing: 1px; }
-            QLabel#subtitle, QLabel#eyebrow, QLabel#privacy { color: #8b98aa; }
-            QLabel#subtitle { font-size: 11px; font-weight: 700; }
-            QLabel#eyebrow { font-size: 9px; font-weight: 700; letter-spacing: 1px; }
-            QLabel#statusText { color: #a9b5c4; font-size: 11px; }
-            QLabel#statusDot, QLabel#compactDot { color: #738094; font-size: 12px; }
-            QLabel#tempoValue { color: #e8edf5; font-size: 11px; font-weight: 700; min-width: 55px; }
-            QLabel#eventText { color: #edf2f8; font-size: 13px; font-weight: 600; }
-            QLabel#privacy { font-size: 10px; }
-            QFrame#eventCard {
-                background-color: rgba(255, 255, 255, 9);
-                border: 1px solid rgba(130, 150, 177, 35); border-radius: 10px;
-            }
-            QPushButton#windowControl {
-                background: rgba(255, 255, 255, 12); border: 0;
-                border-radius: 8px; color: #b9c3d0; font-size: 17px;
-            }
-            QPushButton#windowControl:hover { background: rgba(255, 255, 255, 24); }
-            QPushButton#closeButton:hover { background: #b74750; color: white; }
-            QPushButton#toggleButton {
-                background: #83e0b1; border: 0; border-radius: 9px;
-                color: #14251e; font-size: 11px; font-weight: 700;
-                padding: 9px 13px;
-            }
-            QPushButton#toggleButton:hover { background: #9aebc2; }
-            QPushButton#toggleButton:disabled { background: #53665d; color: #c2cec8; }
-            QPushButton#moreButton {
-                background: rgba(255, 255, 255, 12); border: 0; border-radius: 8px;
-                color: #b9c3d0; font-size: 10px; font-weight: 600; padding: 8px 10px;
-            }
-            QPushButton#moreButton:hover { background: rgba(255, 255, 255, 24); color: #e8edf5; }
-            QComboBox#instrumentSelector {
-                background: rgba(255, 255, 255, 12); border: 1px solid rgba(130, 150, 177, 35);
-                border-radius: 8px; color: #e8edf5; font-size: 10px; padding: 7px 8px;
-            }
-            QComboBox#instrumentSelector::drop-down { border: 0; width: 20px; }
-            QComboBox#instrumentSelector QAbstractItemView {
-                background: #202a38; color: #e8edf5; selection-background-color: #365846;
-                border: 1px solid rgba(130, 150, 177, 70);
-            }
-            QPushButton#expandButton {
-                background: transparent; border: 0; color: #dce5ef;
-                font-size: 16px; font-weight: 700; min-width: 24px; min-height: 28px;
-            }
-            QPushButton#expandButton:hover { color: #83e0b1; }
-            QSlider::groove:horizontal {
-                background: rgba(255, 255, 255, 28); height: 4px; border-radius: 2px;
-            }
-            QSlider::sub-page:horizontal { background: #83e0b1; border-radius: 2px; }
-            QSlider::add-page:horizontal { background: rgba(255, 255, 255, 15); border-radius: 2px; }
-            QSlider::handle:horizontal {
-                background: #83e0b1; width: 12px; margin: -5px 0; border-radius: 6px;
-            }
-            QSlider::handle:horizontal:hover { background: #a1f0c8; }
-            QSlider::handle:horizontal:pressed { background: #d0ffe6; }
-            """
-        )
+        self.setStyleSheet(stylesheet())
 
     def _install_drag_targets(self) -> None:
         self._drag_targets = (
@@ -435,6 +423,7 @@ class RagbaarWindow(QWidget):
             self._brand_mark,
             self._brand,
             self._subtitle,
+            self._tagline,
             self._collapsed,
             self._compact_mark,
             self._compact_dot,
@@ -488,7 +477,7 @@ class RagbaarWindow(QWidget):
             self._trigger_expirations.clear()
             self._render_active_triggers()
         self._status_text.setText(message)
-        active_color = "#83e0b1" if listening else "#738094"
+        active_color = COLORS["accent"] if listening else COLORS["status_idle"]
         self._status_dot.setStyleSheet(f"color: {active_color};")
         self._compact_dot.setStyleSheet(f"color: {active_color};")
         self._toggle_button.setEnabled(True)
@@ -549,14 +538,14 @@ class RagbaarWindow(QWidget):
         self.layout().invalidate()
         self.layout().activate()
         if self._surface.isVisible():
-            height = 314 if self._details_expanded else 224
-            self.setFixedSize(390, height)
+            height = 360 if self._details_expanded else 250
+            self.setFixedSize(420, height)
             self._surface.setGeometry(self.rect())
 
     @Slot()
     def _collapse(self) -> None:
         self._surface.hide()
-        self.setFixedSize(104, 62)
+        self.setFixedSize(118, 64)
         self._collapsed.setGeometry(self.rect())
         self._collapsed.show()
         self._collapsed.raise_()
@@ -564,7 +553,7 @@ class RagbaarWindow(QWidget):
     @Slot()
     def _expand(self) -> None:
         self._collapsed.hide()
-        self.setFixedSize(390, 314 if self._details_expanded else 224)
+        self.setFixedSize(420, 360 if self._details_expanded else 250)
         self._surface.show()
 
     @Slot()

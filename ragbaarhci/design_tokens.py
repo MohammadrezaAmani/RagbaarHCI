@@ -1,0 +1,173 @@
+"""Shared visual tokens and stylesheet for the RagbaarHCI desktop overlay."""
+
+COLORS = {
+    "window": "rgba(15, 20, 28, 248)",
+    "panel": "#1a222d",
+    "panel_hover": "#202b38",
+    "surface_hover": "rgba(255, 255, 255, 18)",
+    "surface_pressed": "rgba(255, 255, 255, 28)",
+    "border": "#303b49",
+    "border_soft": "rgba(137, 157, 182, 48)",
+    "accent": "#8be2b7",
+    "accent_hover": "#a2edc7",
+    "accent_pressed": "#73cda0",
+    "accent_text": "#13251d",
+    "text_primary": "#edf2f7",
+    "text_secondary": "#bac5d2",
+    "text_muted": "#8f9dad",
+    "text_subtle": "#748396",
+    "danger_hover": "#b84e58",
+    "focus": "#b1f0d0",
+    "selection": "#315541",
+    "status_idle": "#8794a4",
+}
+
+SPACING = {"tight": 6, "control": 9, "section": 12, "panel": 16, "window": 20}
+RADII = {"control": 8, "button": 10, "panel": 14, "window": 18}
+MOTION_MS = {"hover": 130, "press": 90, "component": 170, "panel": 240}
+
+
+def stylesheet() -> str:
+    color = COLORS
+    radius = RADII
+    return f"""
+        QWidget {{
+            color: {color['text_primary']};
+            font-family: 'Segoe UI';
+            font-size: 12px;
+        }}
+        QFrame#surface, QWidget#collapsed {{
+            background-color: {color['window']};
+            border: 1px solid {color['border']};
+            border-radius: {radius['window']}px;
+        }}
+        QLabel#brand {{
+            color: {color['text_primary']};
+            font-size: 14px;
+            font-weight: 800;
+            letter-spacing: 1px;
+        }}
+        QLabel#subtitle {{
+            color: {color['accent']};
+            background: rgba(139, 226, 183, 20);
+            border: 1px solid rgba(139, 226, 183, 42);
+            border-radius: 7px;
+            font-size: 9px;
+            font-weight: 800;
+            padding: 3px 6px;
+        }}
+        QLabel#tagline {{ color: {color['text_muted']}; font-size: 11px; }}
+        QLabel#eyebrow {{
+            color: {color['text_muted']};
+            font-size: 9px;
+            font-weight: 700;
+            letter-spacing: 1px;
+        }}
+        QLabel#statusText {{ color: {color['text_secondary']}; font-size: 11px; }}
+        QLabel#statusDot, QLabel#compactDot {{ color: {color['status_idle']}; font-size: 12px; }}
+        QLabel#controlValue {{
+            color: {color['text_primary']};
+            font-size: 11px;
+            font-weight: 700;
+            min-width: 56px;
+        }}
+        QLabel#eventText {{ color: {color['text_primary']}; font-size: 12px; font-weight: 600; }}
+        QLabel#privacy {{ color: {color['text_muted']}; font-size: 10px; }}
+        QFrame#controlPanel {{
+            background: {color['panel']};
+            border: 1px solid {color['border_soft']};
+            border-radius: {radius['panel']}px;
+        }}
+        QFrame#controlSeparator {{ color: {color['border']}; max-height: 1px; }}
+        QFrame#eventCard {{
+            background: {color['panel']};
+            border: 1px solid {color['border_soft']};
+            border-radius: {radius['control']}px;
+        }}
+        QPushButton#windowControl {{
+            background: transparent;
+            border: 1px solid transparent;
+            border-radius: {radius['control']}px;
+            color: {color['text_muted']};
+            font-size: 17px;
+        }}
+        QPushButton#windowControl:hover {{
+            background: {color['surface_hover']};
+            color: {color['text_primary']};
+        }}
+        QPushButton#windowControl:pressed {{ background: {color['surface_pressed']}; }}
+        QPushButton#windowControl:focus {{ border: 1px solid {color['focus']}; }}
+        QPushButton#closeButton:hover {{ background: {color['danger_hover']}; color: white; }}
+        QPushButton#toggleButton {{
+            background: {color['accent']};
+            border: 1px solid {color['accent']};
+            border-radius: {radius['button']}px;
+            color: {color['accent_text']};
+            font-size: 11px;
+            font-weight: 700;
+            padding: 9px 13px;
+        }}
+        QPushButton#toggleButton:hover {{ background: {color['accent_hover']}; border-color: {color['accent_hover']}; }}
+        QPushButton#toggleButton:pressed {{ background: {color['accent_pressed']}; border-color: {color['accent_pressed']}; }}
+        QPushButton#toggleButton:focus {{ border: 1px solid {color['focus']}; }}
+        QPushButton#toggleButton:disabled {{ background: #39483f; border-color: #39483f; color: #c4d1c9; }}
+        QPushButton#moreButton {{
+            background: transparent;
+            border: 1px solid transparent;
+            border-radius: {radius['control']}px;
+            color: {color['text_secondary']};
+            font-size: 10px;
+            font-weight: 600;
+            padding: 8px 9px;
+        }}
+        QPushButton#moreButton:hover {{ background: {color['surface_hover']}; color: {color['text_primary']}; }}
+        QPushButton#moreButton:pressed {{ background: {color['surface_pressed']}; }}
+        QPushButton#moreButton:focus {{ border: 1px solid {color['focus']}; }}
+        QPushButton#expandButton {{
+            background: transparent;
+            border: 1px solid transparent;
+            border-radius: {radius['control']}px;
+            color: {color['text_secondary']};
+            font-size: 15px;
+            font-weight: 700;
+            min-width: 25px;
+            min-height: 28px;
+        }}
+        QPushButton#expandButton:hover {{ background: {color['surface_hover']}; color: {color['accent']}; }}
+        QPushButton#expandButton:pressed {{ background: {color['surface_pressed']}; }}
+        QPushButton#expandButton:focus {{ border: 1px solid {color['focus']}; }}
+        QComboBox#instrumentSelector {{
+            background: {color['panel']};
+            border: 1px solid {color['border']};
+            border-radius: {radius['control']}px;
+            color: {color['text_primary']};
+            font-size: 10px;
+            padding: 7px 8px;
+        }}
+        QComboBox#instrumentSelector:hover {{ background: {color['panel_hover']}; border-color: #455365; }}
+        QComboBox#instrumentSelector:focus {{ border: 1px solid {color['focus']}; }}
+        QComboBox#instrumentSelector:disabled {{ color: {color['text_subtle']}; }}
+        QComboBox#instrumentSelector::drop-down {{ border: 0; width: 22px; }}
+        QComboBox#instrumentSelector QAbstractItemView {{
+            background: {color['panel']};
+            color: {color['text_primary']};
+            selection-background-color: {color['selection']};
+            border: 1px solid {color['border']};
+            outline: 0;
+            padding: 4px;
+        }}
+        QSlider::groove:horizontal {{ background: #35404d; height: 4px; border-radius: 2px; }}
+        QSlider::sub-page:horizontal {{ background: {color['accent']}; border-radius: 2px; }}
+        QSlider::add-page:horizontal {{ background: #29323e; border-radius: 2px; }}
+        QSlider::handle:horizontal {{
+            background: {color['accent']};
+            border: 2px solid {color['panel']};
+            width: 13px;
+            height: 13px;
+            margin: -6px 0;
+            border-radius: 7px;
+        }}
+        QSlider::handle:horizontal:hover {{ background: {color['accent_hover']}; }}
+        QSlider::handle:horizontal:pressed {{ background: white; }}
+        QSlider::handle:horizontal:focus {{ border-color: {color['focus']}; }}
+    """
