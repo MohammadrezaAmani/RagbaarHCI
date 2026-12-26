@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QSlider,
     QVBoxLayout,
     QWidget,
 )
@@ -33,6 +34,10 @@ class CaptureWorker(QObject):
         self._health_timer = QTimer(self)
         self._health_timer.setInterval(500)
         self._health_timer.timeout.connect(self._check_health)
+
+    @Slot(int)
+    def set_tempo(self, bpm: int) -> None:
+        self._music.set_tempo(bpm)
 
     @Slot()
     def start_listening(self) -> None:
@@ -122,6 +127,7 @@ class RagbaarWindow(QWidget):
     start_requested = Signal()
     stop_requested = Signal()
     shutdown_requested = Signal()
+    tempo_requested = Signal(int)
 
     def __init__(self) -> None:
         super().__init__()
@@ -138,7 +144,7 @@ class RagbaarWindow(QWidget):
             | Qt.WindowType.Tool
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setFixedSize(390, 250)
+        self.setFixedSize(390, 280)
         self._build_ui()
         self._apply_style()
         self._install_drag_targets()
@@ -149,6 +155,7 @@ class RagbaarWindow(QWidget):
         self._worker.moveToThread(self._thread)
         self.start_requested.connect(self._worker.start_listening)
         self.stop_requested.connect(self._worker.stop_listening)
+        self.tempo_requested.connect(self._worker.set_tempo)
         self.shutdown_requested.connect(self._worker.shutdown)
         self._worker.event_received.connect(self._show_event)
         self._active_triggers: dict[str, str] = {}
@@ -213,6 +220,29 @@ class RagbaarWindow(QWidget):
         self._status_row.addWidget(self._status_text)
         self._status_row.addStretch(1)
         surface_layout.addLayout(self._status_row)
+
+        tempo_row = QHBoxLayout()
+        tempo_row.setSpacing(9)
+        tempo_heading = QLabel("TEMPO")
+        tempo_heading.setObjectName("eyebrow")
+        self._tempo_slider = QSlider(Qt.Orientation.Horizontal)
+        self._tempo_slider.setRange(40, 160)
+        self._tempo_slider.setValue(MusicPlayback.default_tempo_bpm)
+        self._tempo_slider.setSingleStep(1)
+        self._tempo_slider.setPageStep(5)
+        self._tempo_slider.setTickInterval(20)
+        self._tempo_slider.setTickPosition(QSlider.TickPosition.TicksBelow)
+        self._tempo_slider.setAccessibleName("Tempo in beats per minute")
+        self._tempo_slider.setToolTip("Adjust the generated music tempo")
+        self._tempo_slider.valueChanged.connect(self._update_tempo_label)
+        self._tempo_slider.valueChanged.connect(self.tempo_requested)
+        self._tempo_value = QLabel(f"{MusicPlayback.default_tempo_bpm} BPM")
+        self._tempo_value.setObjectName("tempoValue")
+        self._tempo_value.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        tempo_row.addWidget(tempo_heading)
+        tempo_row.addWidget(self._tempo_slider, 1)
+        tempo_row.addWidget(self._tempo_value)
+        surface_layout.addLayout(tempo_row)
 
         self._event_card = QFrame()
         self._event_card.setObjectName("eventCard")
@@ -287,6 +317,7 @@ class RagbaarWindow(QWidget):
             QLabel#eyebrow { font-size: 9px; font-weight: 700; letter-spacing: 1px; }
             QLabel#statusText { color: #a9b5c4; font-size: 11px; }
             QLabel#statusDot, QLabel#compactDot { color: #738094; font-size: 12px; }
+            QLabel#tempoValue { color: #e8edf5; font-size: 11px; font-weight: 700; min-width: 55px; }
             QLabel#eventText { color: #edf2f8; font-size: 13px; font-weight: 600; }
             QLabel#privacy { font-size: 10px; }
             QFrame#eventCard {
@@ -311,6 +342,16 @@ class RagbaarWindow(QWidget):
                 font-size: 16px; font-weight: 700; min-width: 24px; min-height: 28px;
             }
             QPushButton#expandButton:hover { color: #83e0b1; }
+            QSlider::groove:horizontal {
+                background: rgba(255, 255, 255, 28); height: 4px; border-radius: 2px;
+            }
+            QSlider::sub-page:horizontal { background: #83e0b1; border-radius: 2px; }
+            QSlider::add-page:horizontal { background: rgba(255, 255, 255, 15); border-radius: 2px; }
+            QSlider::handle:horizontal {
+                background: #83e0b1; width: 12px; margin: -5px 0; border-radius: 6px;
+            }
+            QSlider::handle:horizontal:hover { background: #a1f0c8; }
+            QSlider::handle:horizontal:pressed { background: #d0ffe6; }
             """
         )
 
@@ -355,6 +396,10 @@ class RagbaarWindow(QWidget):
             self._toggle_button.setText("Starting…")
             self._toggle_button.setEnabled(False)
             self.start_requested.emit()
+
+    @Slot(int)
+    def _update_tempo_label(self, bpm: int) -> None:
+        self._tempo_value.setText(f"{bpm} BPM")
 
     @Slot(str, bool)
     def _set_status(self, message: str, listening: bool) -> None:
@@ -422,7 +467,7 @@ class RagbaarWindow(QWidget):
     @Slot()
     def _expand(self) -> None:
         self._collapsed.hide()
-        self.setFixedSize(390, 250)
+        self.setFixedSize(390, 280)
         self._surface.show()
 
     @Slot()

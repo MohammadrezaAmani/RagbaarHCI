@@ -182,9 +182,10 @@ class JuceAudioBridge:
 class MusicPlayback:
     """Consume captured event summaries away from both the Qt and audio threads."""
 
-    tempo_bpm = 90
+    default_tempo_bpm = 80
+    minimum_tempo_bpm = 40
+    maximum_tempo_bpm = 160
     clock_subdivision = 4
-    clock_interval = 60.0 / (tempo_bpm * clock_subdivision)
     mouse_gesture_hold = 0.35
     scroll_note_duration = 0.25
     minimum_key_note_duration = 0.10
@@ -195,6 +196,8 @@ class MusicPlayback:
         self._stop_event = threading.Event()
         self._ready_event = threading.Event()
         self._submit_lock = threading.Lock()
+        self._tempo_lock = threading.Lock()
+        self._tempo_bpm = self.default_tempo_bpm
         self._last_scroll_note = 0.0
         self._thread: threading.Thread | None = None
         self._status_callback = None
@@ -202,6 +205,20 @@ class MusicPlayback:
     @property
     def running(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
+
+    @property
+    def tempo_bpm(self) -> int:
+        with self._tempo_lock:
+            return self._tempo_bpm
+
+    def set_tempo(self, bpm: int) -> None:
+        tempo = max(self.minimum_tempo_bpm, min(self.maximum_tempo_bpm, int(bpm)))
+        with self._tempo_lock:
+            self._tempo_bpm = tempo
+
+    @classmethod
+    def _clock_interval(cls, bpm: int) -> float:
+        return 60.0 / (bpm * cls.clock_subdivision)
 
     def start(self, status_callback) -> None:
         if self.running:
@@ -225,7 +242,7 @@ class MusicPlayback:
         if event.source == "scroll" and event.action == "pulse":
             now = time.monotonic()
             with self._submit_lock:
-                if now - self._last_scroll_note < self.clock_interval:
+                if now - self._last_scroll_note < self._clock_interval(self.tempo_bpm):
                     return
                 self._last_scroll_note = now
 
@@ -284,7 +301,7 @@ class MusicPlayback:
             generator = Pop909Generator(assets_dir)
             audio = JuceAudioBridge(soundfont_path)
             self._ready_event.set()
-            self._report_status("Pop909 piano ready · 90 BPM")
+            self._report_status("Pop909 piano ready")
             self._play_events(generator, audio)
         except Exception as error:
             self._report_status(f"Sound unavailable · {error}")
@@ -299,11 +316,20 @@ class MusicPlayback:
         scheduled_offs: list[tuple[float, int, int]] = []
         pending_events: list[_MusicInput] = []
         movement_deadline: float | None = None
-        tick_duration = self.clock_interval
-        next_tick = time.monotonic() + tick_duration
+        current_tempo = self.tempo_bpm
+        tick_duration = self._clock_interval(current_tempo)
+        next_tick = time.monotonic()
+        first_tick = True
 
         while not self._stop_event.is_set():
             now = time.monotonic()
+            requested_tempo = self.tempo_bpm
+            if requested_tempo != current_tempo:
+                elapsed_fraction = 1.0 - min(1.0, max(0.0, next_tick - now) / tick_duration)
+                tick_duration = self._clock_interval(requested_tempo)
+                next_tick = now + (1.0 - elapsed_fraction) * tick_duration
+                current_tempo = requested_tempo
+
             timeout = min(0.02, max(0.0, next_tick - now))
             try:
                 pending_events.append(self._events.get(timeout=timeout))
@@ -362,7 +388,21 @@ class MusicPlayback:
                     new_triggers.append(event)
 
             triggers = new_triggers + scroll_triggers
+            startup_tick = first_tick
+            if startup_tick and not triggers:
+                triggers.append(_MusicInput(
+                    source="startup",
+                    action="onset",
+                    identifier="startup_melody",
+                    event_class="startup",
+                ))
             frame = generator.next_frame(melody_top_n=len(triggers))
+            if startup_tick and not np.any(frame):
+                for _ in range(3):
+                    frame = generator.next_frame(melody_top_n=len(triggers))
+                    if np.any(frame):
+                        break
+            first_tick = False
             melody_pitches = np.flatnonzero(frame[Pop909Generator.melody_slice]) + Pop909Generator.pitch_low
 
             for event, pitch in zip(triggers, melody_pitches):
@@ -380,6 +420,8 @@ class MusicPlayback:
                 started_at = time.monotonic()
                 if event.source == "scroll":
                     scheduled_offs.append((started_at + self.scroll_note_duration, channel, note))
+                elif event.source == "startup":
+                    scheduled_offs.append((started_at + 2.0 * tick_duration, channel, note))
                 else:
                     active_notes[event.identifier] = (note, channel, started_at)
                     if event.source == "mouse_move":
