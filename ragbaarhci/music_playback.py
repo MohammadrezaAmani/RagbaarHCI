@@ -179,6 +179,10 @@ class JuceAudioBridge:
             ctypes.c_void_p, ctypes.c_float,
         ]
         self._library.ragbaar_audio_set_master_volume.restype = ctypes.c_int
+        self._library.ragbaar_audio_set_reverb_mix.argtypes = [
+            ctypes.c_void_p, ctypes.c_float,
+        ]
+        self._library.ragbaar_audio_set_reverb_mix.restype = ctypes.c_int
 
         encoded_piano_path = str(piano_soundfont_path.resolve()).encode("utf-8")
         encoded_general_midi_path = str(general_midi_soundfont_path.resolve()).encode("utf-8")
@@ -208,6 +212,12 @@ class JuceAudioBridge:
 
     def set_master_volume(self, volume: float) -> bool:
         return bool(self._library.ragbaar_audio_set_master_volume(self._handle, volume))
+
+    def set_reverb_mix(self, wet_mix: float) -> bool:
+        return bool(self._library.ragbaar_audio_set_reverb_mix(
+            self._handle,
+            max(0.0, min(0.25, wet_mix)),
+        ))
 
     def close(self) -> None:
         if self._handle:

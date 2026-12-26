@@ -119,4 +119,13 @@ RAGBAAR_AUDIO_API int ragbaar_audio_set_master_volume(void* handle, float volume
     static_cast<ragbaar::audio::AudioEngine*>(handle)->setMasterVolume(volume);
     return 1;
 }
+
+RAGBAAR_AUDIO_API int ragbaar_audio_set_reverb_mix(void* handle, float wetMix) noexcept
+{
+    if (handle == nullptr)
+        return 0;
+
+    static_cast<ragbaar::audio::AudioEngine*>(handle)->setReverbMix(wetMix);
+    return 1;
+}
 }

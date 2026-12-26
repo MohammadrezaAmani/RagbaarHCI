@@ -126,6 +126,12 @@ void AudioEngine::setMasterVolume(float volume) noexcept
     masterVolume_.store(juce::jlimit(0.0f, 1.0f, volume), std::memory_order_relaxed);
 }
 
+void AudioEngine::setReverbMix(float wetMix) noexcept
+{
+    const auto mix = juce::jlimit(0.0f, 0.25f, wetMix);
+    reverbMix_.store(mix, std::memory_order_relaxed);
+}
+
 bool AudioEngine::addInstrument(std::unique_ptr<Instrument> instrument)
 {
     if (initialised_ || instrument == nullptr)
@@ -167,7 +173,38 @@ void AudioEngine::audioDeviceAboutToStart(juce::AudioIODevice* device)
 {
     maximumBlockSize_ = juce::jmax(1, device->getCurrentBufferSizeSamples());
     renderBuffer_.setSize(2, maximumBlockSize_, false, true, true);
-    instruments_.prepare(device->getCurrentSampleRate(), maximumBlockSize_);
+    sampleRate_ = device->getCurrentSampleRate();
+    instruments_.prepare(sampleRate_, maximumBlockSize_);
+
+    reverb_.setSampleRate(sampleRate_);
+    reverb_.reset();
+
+    const juce::dsp::ProcessSpec spec {
+        sampleRate_,
+        static_cast<juce::uint32>(juce::jmax(1, maximumBlockSize_)),
+        2
+    };
+    for (auto& filter : highPassFilters_)
+    {
+        filter.prepare(spec);
+        filter.coefficients =
+            juce::dsp::IIR::Coefficients<float>::makeHighPass(sampleRate_, 25.0f);
+        filter.reset();
+    }
+
+    limiter_.prepare(spec);
+    limiter_.setThreshold(-1.0f);
+    limiter_.setRelease(60.0f);
+    limiter_.reset();
+
+    juce::Reverb::Parameters reverbParameters;
+    reverbParameters.roomSize = 0.38f;
+    reverbParameters.damping = 0.58f;
+    reverbParameters.wetLevel = reverbMix_.load(std::memory_order_relaxed);
+    reverbParameters.dryLevel = 1.0f - reverbParameters.wetLevel;
+    reverbParameters.width = 1.0f;
+    reverbParameters.freezeMode = 0.0f;
+    reverb_.setParameters(reverbParameters);
 }
 
 void AudioEngine::audioDeviceIOCallbackWithContext(
@@ -200,6 +237,36 @@ void AudioEngine::audioDeviceIOCallbackWithContext(
             instruments_.processCommand(command);
 
         instruments_.render(renderBuffer_, blockSize);
+        const auto reverbMix = reverbMix_.load(std::memory_order_relaxed);
+        juce::Reverb::Parameters reverbParameters;
+        reverbParameters.roomSize = 0.38f;
+        reverbParameters.damping = 0.58f;
+        reverbParameters.wetLevel = reverbMix;
+        reverbParameters.dryLevel = 1.0f - reverbMix;
+        reverbParameters.width = 1.0f;
+        reverbParameters.freezeMode = 0.0f;
+        reverb_.setParameters(reverbParameters);
+
+        if (renderBuffer_.getNumChannels() >= 2)
+        {
+            for (int channel = 0; channel < 2; ++channel)
+            {
+                auto* samples = renderBuffer_.getWritePointer(channel);
+                for (int sample = 0; sample < blockSize; ++sample)
+                    samples[sample] = highPassFilters_[channel].processSample(samples[sample]);
+            }
+
+            reverb_.processStereo(
+                renderBuffer_.getWritePointer(0),
+                renderBuffer_.getWritePointer(1),
+                blockSize);
+        }
+
+        juce::dsp::AudioBlock<float> renderBlock(renderBuffer_);
+        auto renderSubBlock = renderBlock.getSubBlock(0, blockSize);
+        const juce::dsp::ProcessContextReplacing<float> limiterContext(renderSubBlock);
+        limiter_.process(limiterContext);
+
         const auto masterVolume = masterVolume_.load(std::memory_order_relaxed);
 
         if (numOutputChannels == 1 && outputChannelData[0] != nullptr)

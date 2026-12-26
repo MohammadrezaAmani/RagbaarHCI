@@ -4,6 +4,7 @@
 #include "InstrumentManager.h"
 
 #include <juce_audio_devices/juce_audio_devices.h>
+#include <juce_dsp/juce_dsp.h>
 
 #include <atomic>
 #include <cstdint>
@@ -34,6 +35,7 @@ public:
     bool selectInstrument(int index) noexcept;
     bool selectSoundFontPreset(int preset) noexcept;
     void setMasterVolume(float volume) noexcept;
+    void setReverbMix(float wetMix) noexcept;
     bool addInstrument(std::unique_ptr<Instrument> instrument);
 
     void setCurrentChannel(int channel) noexcept;
@@ -62,6 +64,11 @@ private:
     std::atomic<float> masterVolume_ { 1.0f };
     std::atomic<std::uint64_t> droppedCommands_ { 0 };
     juce::AudioBuffer<float> renderBuffer_;
+    juce::Reverb reverb_;
+    juce::dsp::IIR::Filter<float> highPassFilters_[2];
+    juce::dsp::Limiter<float> limiter_;
+    std::atomic<float> reverbMix_ { 0.10f };
+    double sampleRate_ = 44100.0;
     int maximumBlockSize_ = 0;
     bool initialised_ = false;
 };

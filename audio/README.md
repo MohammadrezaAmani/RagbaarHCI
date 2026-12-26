@@ -47,6 +47,10 @@ input. Audio is sent to the Windows audio device selected by JUCE.
   with preallocated voices and render scratch. The Python app registers both the
   FreePats upright piano and TimGM6mb GM sound bank. SoundFont note and preset
   commands run on the audio thread without locks.
+- The output stage applies a 25 Hz high-pass filter to remove low-frequency
+  rumble/DC, a short 38% room reverb at 10% wet level, and a -1 dBFS JUCE
+  limiter with a 60 ms release to prevent overs and harsh clipping. Reverb is
+  also available through `ragbaar_audio_set_reverb_mix` for future UI controls.
 - `Synthesizer` remains as a lightweight 32-voice JUCE-DSP fallback with Soft
   Sine and Warm Sine presets.
 - `InstrumentManager` registers instruments before audio starts and switches
