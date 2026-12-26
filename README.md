@@ -40,8 +40,8 @@ The floating window is frameless, draggable, and always on top. Click **Start
 listening**, switch to another application, then type, move/turn the mouse, scroll,
 or click. Use **More** to show status, privacy details, and active triggers;
 **Less** returns to the compact view. Pop909 starts with a generated melody cue
-and accompaniment as soon as its model/audio are ready. It runs on an
-60 BPM sixteenth-note grid by default; adjust tempo live from 40–160 BPM with the
+and accompaniment as soon as its model/audio are ready. It runs on a
+60 BPM sixteenth-note grid by default; adjust tempo live from 50–120 BPM with the
 overlay slider. Choose Upright Piano, Electric Piano, Pad, or Electric Guitar
 from the instrument menu. Accompaniment velocity is reduced by 10%. New triggers
 guide the melody while accompaniment continues. Mouse movement is sampled at

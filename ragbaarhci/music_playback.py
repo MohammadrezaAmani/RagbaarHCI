@@ -219,8 +219,8 @@ class MusicPlayback:
     )
     accompaniment_velocity = 0.45
     default_tempo_bpm = 60
-    minimum_tempo_bpm = 40
-    maximum_tempo_bpm = 160
+    minimum_tempo_bpm = 50
+    maximum_tempo_bpm = 120
     clock_subdivision = 4
     mouse_gesture_hold = 0.35
     scroll_note_duration = 0.25

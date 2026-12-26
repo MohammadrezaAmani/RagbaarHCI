@@ -239,7 +239,10 @@ class RagbaarWindow(QWidget):
         tempo_heading = QLabel("TEMPO")
         tempo_heading.setObjectName("eyebrow")
         self._tempo_slider = QSlider(Qt.Orientation.Horizontal)
-        self._tempo_slider.setRange(40, 160)
+        self._tempo_slider.setRange(
+            MusicPlayback.minimum_tempo_bpm,
+            MusicPlayback.maximum_tempo_bpm,
+        )
         self._tempo_slider.setValue(MusicPlayback.default_tempo_bpm)
         self._tempo_slider.setSingleStep(1)
         self._tempo_slider.setPageStep(5)

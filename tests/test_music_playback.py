@@ -51,8 +51,10 @@ class MusicPlaybackTests(unittest.TestCase):
         self.assertEqual(playback.tempo_bpm, 60)
         self.assertEqual(playback._clock_interval(playback.tempo_bpm), 0.25)
 
+        playback.set_tempo(49)
+        self.assertEqual(playback.tempo_bpm, playback.minimum_tempo_bpm)
         playback.set_tempo(120)
-        self.assertEqual(playback.tempo_bpm, 120)
+        self.assertEqual(playback.tempo_bpm, playback.maximum_tempo_bpm)
         playback.set_tempo(999)
         self.assertEqual(playback.tempo_bpm, playback.maximum_tempo_bpm)
 
