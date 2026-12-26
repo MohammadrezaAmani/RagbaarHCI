@@ -38,7 +38,7 @@ SoundFontPiano::SoundFontPiano(const juce::File& soundfontFile, juce::String nam
 
     for (int channel = 0; channel < 16; ++channel)
     {
-        if (!tsf_channel_set_presetnumber(soundfont_.get(), channel, 0, preset))
+        if (!tsf_channel_set_bank_preset(soundfont_.get(), channel, 0, preset))
             throw std::runtime_error("The SoundFont does not contain the requested preset");
         tsf_channel_set_volume(soundfont_.get(), channel, 1.0f);
     }
@@ -89,8 +89,8 @@ void SoundFontPiano::handleCommand(const AudioCommand& command) noexcept
 
         case CommandType::selectSoundFontPreset:
             for (int midiChannel = 0; midiChannel < 16; ++midiChannel)
-                tsf_channel_set_presetnumber(soundfont_.get(), midiChannel, 0,
-                                             command.instrumentIndex);
+                tsf_channel_set_bank_preset(soundfont_.get(), midiChannel, 0,
+                                            command.instrumentIndex);
             break;
     }
 }

@@ -74,6 +74,15 @@ class MusicPlaybackTests(unittest.TestCase):
         self.assertIn((10, 60, 0.45), audio.note_ons)
         self.assertEqual(audio.instrument_selections, [1])
         self.assertEqual(audio.preset_selections, [89])
+        self.assertEqual(
+            MusicPlayback.instrument_options,
+            (
+                ("Upright Piano", 0, None),
+                ("Electric Piano", 1, 4),
+                ("Pad", 1, 89),
+                ("Electric Guitar", 1, 27),
+            ),
+        )
 
 
 if __name__ == "__main__":
