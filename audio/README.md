@@ -5,8 +5,8 @@ This contains the C++ audio engine, a small JUCE test application, and
 engine remains independent of the UI, Python input listeners, Tone.js, LoopMIDI,
 and FL Studio. The desktop app loads the bundled CC0 Kawai upright piano and
 TimGM6mb General MIDI SoundFonts; TinySoundFont renders them inside the JUCE audio
-callback. The overlay can select upright piano, electric piano, Sweep Pad, and clean
-electric guitar presets.
+callback. The overlay can select upright piano, electric piano, Sweep Pad, clean
+electric guitar, violin, and acoustic bass guitar presets.
 
 ## Build requirements
 

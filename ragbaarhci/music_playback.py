@@ -233,6 +233,8 @@ class MusicPlayback:
         ("Electric Piano", 1, 4),
         ("Sweep Pad", 1, 95),
         ("Electric Guitar", 1, 27),
+        ("Violin", 1, 40),
+        ("Bass Guitar", 1, 32),
     )
     accompaniment_velocity = 0.30
     melody_velocity_gain = 1.2

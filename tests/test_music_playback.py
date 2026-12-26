@@ -209,6 +209,8 @@ class MusicPlaybackTests(unittest.TestCase):
                 ("Electric Piano", 1, 4),
                 ("Sweep Pad", 1, 95),
                 ("Electric Guitar", 1, 27),
+                ("Violin", 1, 40),
+                ("Bass Guitar", 1, 32),
             ),
         )
 
