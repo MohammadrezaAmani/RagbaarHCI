@@ -71,15 +71,7 @@ def stylesheet() -> str:
             font-weight: 700;
             min-width: 56px;
         }}
-        QLabel#volumeValue {{
-            background: rgba(14, 19, 27, 242);
-            border: 1px solid rgba(185, 206, 230, 112);
-            border-radius: 7px;
-            color: {color['text_primary']};
-            font-size: 9px;
-            font-weight: 700;
-            min-width: 38px;
-        }}
+
         QLabel#eventText {{ color: {color['text_primary']}; font-size: 12px; font-weight: 600; }}
         QLabel#privacy {{ color: {color['text_muted']}; font-size: 10px; }}
         QFrame#controlPanel {{
@@ -92,11 +84,7 @@ def stylesheet() -> str:
             border: 1px solid rgba(167, 189, 215, 68);
             border-radius: 25px;
         }}
-        QLabel#volumeIcon {{
-            color: {color['text_secondary']};
-            font-size: 17px;
-            font-weight: 700;
-        }}
+        QLabel#volumeIcon {{ color: {color['text_secondary']}; }}
         QFrame#controlSeparator {{ color: {color['border']}; max-height: 1px; }}
         QFrame#eventCard {{
             background: {color['panel']};
@@ -137,10 +125,10 @@ def stylesheet() -> str:
             background: #35404d; width: 4px; border-radius: 2px;
         }}
         QFrame#volumeCapsule QSlider::sub-page:vertical {{
-            background: {color['accent']}; border-radius: 2px;
+            background: #29323e; border-radius: 2px;
         }}
         QFrame#volumeCapsule QSlider::add-page:vertical {{
-            background: #29323e; border-radius: 2px;
+            background: {color['accent']}; border-radius: 2px;
         }}
         QFrame#volumeCapsule QSlider::handle:vertical {{
             background: {color['accent']}; border: 2px solid {color['panel']};

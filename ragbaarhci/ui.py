@@ -372,7 +372,9 @@ class RagbaarWindow(QWidget):
 
         self._volume_capsule = QFrame(self._controls)
         self._volume_capsule.setObjectName("volumeCapsule")
-        self._volume_layout = QHBoxLayout(self._volume_capsule)
+        self._volume_layout = QBoxLayout(
+            QBoxLayout.Direction.LeftToRight, self._volume_capsule,
+        )
         self._volume_layout.setContentsMargins(6, 6, 6, 6)
         self._volume_layout.setSpacing(7)
         self._volume_icon = QLabel()
@@ -390,21 +392,7 @@ class RagbaarWindow(QWidget):
         self._volume_slider.setPageStep(5)
         self._volume_slider.setAccessibleName("RagbaarHCI output volume")
         self._volume_slider.setToolTip("Adjust Ragbaar playback volume")
-        self._volume_slider.setMouseTracking(True)
-        self._volume_slider.installEventFilter(self)
-        self._volume_slider.sliderPressed.connect(self._show_volume_value)
-        self._volume_slider.sliderReleased.connect(self._hide_volume_value_later)
-        self._volume_slider.valueChanged.connect(self._update_volume_label)
         self._volume_slider.valueChanged.connect(self.volume_requested)
-        self._volume_value = QLabel("100%", self._volume_slider)
-        self._volume_value.setObjectName("volumeValue")
-        self._volume_value.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._volume_value.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self._volume_value.hide()
-        self._volume_hide_timer = QTimer(self)
-        self._volume_hide_timer.setSingleShot(True)
-        self._volume_hide_timer.setInterval(600)
-        self._volume_hide_timer.timeout.connect(self._volume_value.hide)
         self._volume_layout.addWidget(self._volume_icon)
         self._volume_layout.addWidget(self._volume_slider, 1)
 
@@ -435,12 +423,10 @@ class RagbaarWindow(QWidget):
             self._controls, b"geometry", self,
         )
         self._controls_animation = QParallelAnimationGroup(self)
-        for animation in (
-            self._controls_opacity_animation,
-            self._controls_geometry_animation,
-        ):
-            animation.setDuration(260)
-            animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._controls_opacity_animation.setDuration(230)
+        self._controls_opacity_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._controls_geometry_animation.setDuration(300)
+        self._controls_geometry_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._controls_animation.addAnimation(self._controls_opacity_animation)
         self._controls_animation.addAnimation(self._controls_geometry_animation)
         self._snap_animation = QPropertyAnimation(self, b"pos", self)
@@ -479,16 +465,32 @@ class RagbaarWindow(QWidget):
             self._volume_layout.setDirection(QBoxLayout.Direction.TopToBottom)
             self._volume_capsule.setFixedSize(50, 132)
             self._volume_slider.setOrientation(Qt.Orientation.Vertical)
-            self._volume_slider.setFixedHeight(70)
+            self._volume_slider.setFixedSize(24, 70)
         else:
             self._controls_layout.setDirection(QBoxLayout.Direction.LeftToRight)
             self._volume_layout.setDirection(QBoxLayout.Direction.LeftToRight)
             self._volume_capsule.setFixedSize(150, 50)
             self._volume_slider.setOrientation(Qt.Orientation.Horizontal)
+            self._volume_slider.setMinimumWidth(0)
+            self._volume_slider.setMaximumWidth(16777215)
             self._volume_slider.setFixedHeight(24)
-        self._volume_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._volume_value.setMinimumWidth(38)
-        self._volume_value.setText(f"{self._volume_slider.value()}%")
+        while self._volume_layout.count():
+            item = self._volume_layout.takeAt(0)
+            del item
+        if vertical_controls:
+            self._volume_layout.addStretch(1)
+            self._volume_layout.addWidget(
+                self._volume_icon, 0, Qt.AlignmentFlag.AlignHCenter,
+            )
+            self._volume_layout.addWidget(
+                self._volume_slider, 0, Qt.AlignmentFlag.AlignHCenter,
+            )
+            self._volume_layout.addStretch(1)
+        else:
+            self._volume_layout.addWidget(
+                self._volume_icon, 0, Qt.AlignmentFlag.AlignVCenter,
+            )
+            self._volume_layout.addWidget(self._volume_slider, 1)
 
         self._root.invalidate()
         self._root.activate()
@@ -535,7 +537,6 @@ class RagbaarWindow(QWidget):
         self._controls.setVisible(self._expanded)
         self._root.invalidate()
         self._root.activate()
-        self._position_volume_value()
 
     def enterEvent(self, event) -> None:
         self._leave_timer.stop()
@@ -547,13 +548,7 @@ class RagbaarWindow(QWidget):
         super().leaveEvent(event)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
-        if watched is self._volume_slider:
-            if event.type() == QEvent.Type.Enter:
-                self._show_volume_value()
-            elif event.type() == QEvent.Type.Leave and not self._volume_slider.isSliderDown():
-                self._hide_volume_value_later()
-            elif event.type() == QEvent.Type.Resize:
-                self._position_volume_value()
+
         settings = getattr(self, "_settings", None)
         if settings is not None and watched is settings and event.type() == QEvent.Type.Enter:
             self._leave_timer.stop()
@@ -656,6 +651,10 @@ class RagbaarWindow(QWidget):
         self._controls.setGeometry(start_geometry)
         self._controls.show()
         self._controls_opacity.setOpacity(start_opacity)
+        bounce = QEasingCurve(QEasingCurve.Type.OutBack)
+        bounce.setOvershoot(1.08)
+        self._controls_geometry_animation.setDuration(300)
+        self._controls_geometry_animation.setEasingCurve(bounce)
         self._controls_geometry_animation.setStartValue(start_geometry)
         self._controls_geometry_animation.setEndValue(end_geometry)
         self._controls_opacity_animation.setStartValue(start_opacity)
@@ -668,6 +667,10 @@ class RagbaarWindow(QWidget):
         self._expanded = False
         anchor = self._orb.mapToGlobal(QPoint(0, 0))
         self._controls_animation.stop()
+        self._controls_geometry_animation.setDuration(220)
+        self._controls_geometry_animation.setEasingCurve(QEasingCurve.Type.InCubic)
+        self._controls_opacity_animation.setDuration(220)
+        self._controls_opacity_animation.setEasingCurve(QEasingCurve.Type.InCubic)
         self._controls_geometry_animation.setStartValue(self._controls.geometry())
         self._controls_geometry_animation.setEndValue(
             QRect(self._orb.pos(), QSize(self.ORB_SIZE, self.ORB_SIZE)),
@@ -675,7 +678,7 @@ class RagbaarWindow(QWidget):
         self._controls_opacity_animation.setStartValue(self._controls_opacity.opacity())
         self._controls_opacity_animation.setEndValue(0.0)
         self._controls_animation.start()
-        QTimer.singleShot(270, lambda: self._finish_collapse(anchor))
+        QTimer.singleShot(230, lambda: self._finish_collapse(anchor))
 
     def _finish_collapse(self, anchor: QPoint | None = None) -> None:
         if self._expanded:
@@ -749,43 +752,6 @@ class RagbaarWindow(QWidget):
         self._settings.raise_()
         self._leave_timer.stop()
 
-    @Slot(int)
-    def _update_volume_label(self, percent: int) -> None:
-        self._volume_value.setText(f"{percent}%")
-        self._position_volume_value()
-
-    def _position_volume_value(self) -> None:
-        if not hasattr(self, "_volume_value"):
-            return
-        slider = self._volume_slider
-        span = max(0, (slider.width() if slider.orientation() == Qt.Orientation.Horizontal
-                       else slider.height()) - 14)
-        value_range = max(1, slider.maximum() - slider.minimum())
-        fraction = (slider.value() - slider.minimum()) / value_range
-        width, height = 40, 20
-        if slider.orientation() == Qt.Orientation.Horizontal:
-            center_x = slider.x() + 7 + round(fraction * span)
-            x = max(0, min(center_x - width // 2, slider.width() - width))
-            y = 1
-        else:
-            center_y = slider.y() + 7 + round((1.0 - fraction) * span)
-            x = (slider.width() - width) // 2
-            y = max(0, min(center_y - height // 2, slider.height() - height))
-        self._volume_value.setGeometry(x, y, width, height)
-        self._volume_value.raise_()
-
-    @Slot()
-    def _show_volume_value(self) -> None:
-        self._volume_hide_timer.stop()
-        self._position_volume_value()
-        self._volume_value.show()
-        self._volume_value.raise_()
-
-    @Slot()
-    def _hide_volume_value_later(self) -> None:
-        if self._volume_slider.isSliderDown():
-            return
-        self._volume_hide_timer.start()
 
     @Slot(str, bool)
     def _set_status(self, message: str, listening: bool) -> None:

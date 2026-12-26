@@ -47,6 +47,9 @@ class RagbaarWindowTests(unittest.TestCase):
             self.assertFalse(window._brand_pixmap.isNull())
             self.assertEqual(window._orb.accessibleName(), "Ragbaar controls")
             self.assertEqual(window._close_button.objectName(), "dockButton")
+            self.assertFalse(window._volume_icon.pixmap().isNull())
+            for icon in window._dock_icons.values():
+                self.assertFalse(icon.isNull())
 
             orb_position = window._orb.mapToGlobal(window._orb.rect().topLeft())
             window._expand()
@@ -63,15 +66,27 @@ class RagbaarWindowTests(unittest.TestCase):
             self.assertEqual(window._volume_capsule.size().width(), 50)
             self.assertEqual(window._volume_capsule.size().height(), 132)
             self.assertEqual(window._toggle_button.toolTip(), "Start listening")
-            self.assertEqual(window._volume_value.text(), "100%")
-            self.assertFalse(window._volume_value.isVisible())
-            window._show_volume_value()
-            self.assertTrue(window._volume_value.isVisible())
+            self.assertEqual(window._volume_slider.value(), 100)
+            self.assertEqual(
+                window._volume_icon.geometry().center().x(),
+                window._volume_slider.geometry().center().x(),
+            )
+            group_top = min(
+                window._volume_icon.geometry().top(),
+                window._volume_slider.geometry().top(),
+            )
+            group_bottom = max(
+                window._volume_icon.geometry().bottom(),
+                window._volume_slider.geometry().bottom(),
+            )
+            self.assertLessEqual(
+                abs((group_top + group_bottom) // 2 - window._volume_capsule.rect().center().y()),
+                2,
+            )
 
             window._volume_slider.setValue(42)
             self.app.processEvents()
-            self.assertEqual(window._volume_value.text(), "42%")
-            window._volume_value.hide()
+            self.assertEqual(window._volume_slider.value(), 42)
             deadline = time.monotonic() + 1.0
             while window._worker._music.volume_percent != 42 and time.monotonic() < deadline:
                 self.app.processEvents()
@@ -93,7 +108,12 @@ class RagbaarWindowTests(unittest.TestCase):
             self.app.processEvents()
             self.assertEqual(window._volume_slider.orientation(), Qt.Orientation.Horizontal)
             self.assertEqual(window._volume_capsule.size().width(), 150)
-            self.assertEqual(window._volume_capsule.size().height(), 50)
+            self.assertEqual(window._volume_capsule.height(), 50)
+            self.assertLessEqual(
+                abs(window._volume_icon.geometry().center().y()
+                    - window._volume_slider.geometry().center().y()),
+                1,
+            )
             self.assertEqual(window._orb.mapToGlobal(window._orb.rect().topLeft()), orb_position)
             self.assertEqual(window._root.direction(), QBoxLayout.Direction.LeftToRight)
             self.wait_for_animation(window)
