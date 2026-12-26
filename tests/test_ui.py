@@ -1,0 +1,58 @@
+from __future__ import annotations
+
+import os
+import time
+import unittest
+
+from PySide6.QtWidgets import QApplication
+
+from ragbaarhci.ui import RagbaarWindow
+
+
+class RagbaarWindowTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_details_toggle_and_collapse_restore_selected_size(self) -> None:
+        window = RagbaarWindow()
+        window.show()
+        self.app.processEvents()
+        try:
+            self.assertEqual(window._tempo_slider.value(), 60)
+            self.assertEqual(window.height(), 190)
+            self.assertFalse(window._details.isVisible())
+            self.assertEqual(window._more_button.text(), "⌄ More")
+
+            window._more_button.click()
+            self.app.processEvents()
+            self.assertEqual(window.height(), 280)
+            self.assertTrue(window._details.isVisible())
+            self.assertEqual(window._more_button.text(), "^ Less")
+
+            position = window.pos()
+            window._collapse()
+            self.app.processEvents()
+            self.assertEqual(window.size().width(), 104)
+            window._expand()
+            self.app.processEvents()
+            self.assertEqual(window.height(), 280)
+            self.assertEqual(window.pos(), position)
+
+            window._more_button.click()
+            self.app.processEvents()
+            self.assertEqual(window.height(), 190)
+            self.assertFalse(window._details.isVisible())
+        finally:
+            window.close()
+            deadline = time.monotonic() + 3.0
+            while window._thread.isRunning() and time.monotonic() < deadline:
+                self.app.processEvents()
+                time.sleep(0.01)
+            self.app.processEvents()
+            self.assertFalse(window._thread.isRunning())
+
+
+if __name__ == "__main__":
+    unittest.main()

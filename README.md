@@ -38,9 +38,10 @@ python main.py
 
 The floating window is frameless, draggable, and always on top. Click **Start
 listening**, switch to another application, then type, move/turn the mouse, scroll,
-or click. The overlay lists all active triggers. Pop909 starts with a generated
-melody cue and accompaniment as soon as its model/audio are ready. It runs on an
-80 BPM sixteenth-note grid by default; adjust tempo live from 40–160 BPM with the
+or click. Use **More** to show status, privacy details, and active triggers;
+**Less** returns to the compact view. Pop909 starts with a generated melody cue
+and accompaniment as soon as its model/audio are ready. It runs on an
+60 BPM sixteenth-note grid by default; adjust tempo live from 40–160 BPM with the
 overlay slider. New triggers guide the melody while the accompaniment continues. Mouse movement is sampled at
 80 ms, ignores under-18 px jitter, groups motion into eight directions, and only
 re-triggers after a confirmed turn. Scroll pulses trigger short notes. **Pause

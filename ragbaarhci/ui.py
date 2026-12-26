@@ -135,6 +135,7 @@ class RagbaarWindow(QWidget):
         self._listening_requested = False
         self._shutdown_requested = False
         self._allow_close = False
+        self._details_expanded = False
         self._drag_offset: QPoint | None = None
 
         self.setWindowTitle("RagbaarHCI")
@@ -144,7 +145,7 @@ class RagbaarWindow(QWidget):
             | Qt.WindowType.Tool
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setFixedSize(390, 280)
+        self.setFixedSize(390, 190)
         self._build_ui()
         self._apply_style()
         self._install_drag_targets()
@@ -210,6 +211,11 @@ class RagbaarWindow(QWidget):
         title_layout.addWidget(self._close_button)
         surface_layout.addWidget(self._title_bar)
 
+        self._details = QWidget()
+        details_layout = QVBoxLayout(self._details)
+        details_layout.setContentsMargins(0, 0, 0, 0)
+        details_layout.setSpacing(8)
+
         self._status_row = QHBoxLayout()
         self._status_row.setSpacing(8)
         self._status_dot = QLabel("●")
@@ -219,7 +225,7 @@ class RagbaarWindow(QWidget):
         self._status_row.addWidget(self._status_dot)
         self._status_row.addWidget(self._status_text)
         self._status_row.addStretch(1)
-        surface_layout.addLayout(self._status_row)
+        details_layout.addLayout(self._status_row)
 
         tempo_row = QHBoxLayout()
         tempo_row.setSpacing(9)
@@ -256,13 +262,21 @@ class RagbaarWindow(QWidget):
         self._event_text.setWordWrap(True)
         event_layout.addWidget(triggers_heading)
         event_layout.addWidget(self._event_text)
-        surface_layout.addWidget(self._event_card)
+        details_layout.addWidget(self._event_card)
+        self._privacy = QLabel("Key IDs only · no typed text stored")
+        self._privacy.setObjectName("privacy")
+        details_layout.addWidget(self._privacy)
+        surface_layout.addWidget(self._details)
+        self._details.hide()
 
         footer = QHBoxLayout()
         footer.setSpacing(10)
-        self._privacy = QLabel("Key IDs only · no typed text stored")
-        self._privacy.setObjectName("privacy")
-        footer.addWidget(self._privacy, 1)
+        self._more_button = QPushButton("⌄ More")
+        self._more_button.setObjectName("moreButton")
+        self._more_button.setToolTip("Show status and active triggers")
+        self._more_button.clicked.connect(self._toggle_details)
+        footer.addWidget(self._more_button)
+        footer.addStretch(1)
         self._toggle_button = QPushButton("Start listening")
         self._toggle_button.setObjectName("toggleButton")
         self._toggle_button.clicked.connect(self._toggle_listening)
@@ -337,6 +351,11 @@ class RagbaarWindow(QWidget):
             }
             QPushButton#toggleButton:hover { background: #9aebc2; }
             QPushButton#toggleButton:disabled { background: #53665d; color: #c2cec8; }
+            QPushButton#moreButton {
+                background: rgba(255, 255, 255, 12); border: 0; border-radius: 8px;
+                color: #b9c3d0; font-size: 10px; font-weight: 600; padding: 8px 10px;
+            }
+            QPushButton#moreButton:hover { background: rgba(255, 255, 255, 24); color: #e8edf5; }
             QPushButton#expandButton {
                 background: transparent; border: 0; color: #dce5ef;
                 font-size: 16px; font-weight: 700; min-width: 24px; min-height: 28px;
@@ -457,6 +476,25 @@ class RagbaarWindow(QWidget):
         self._event_text.setText(" · ".join(labels) if labels else "No active triggers")
 
     @Slot()
+    def _toggle_details(self) -> None:
+        self._details_expanded = not self._details_expanded
+        self._details.setVisible(self._details_expanded)
+        self._more_button.setText("^ Less" if self._details_expanded else "⌄ More")
+        self._more_button.setToolTip(
+            "Hide status and active triggers"
+            if self._details_expanded
+            else "Show status and active triggers"
+        )
+        self._surface.layout().invalidate()
+        self._surface.layout().activate()
+        self.layout().invalidate()
+        self.layout().activate()
+        if self._surface.isVisible():
+            height = 280 if self._details_expanded else 190
+            self.setFixedSize(390, height)
+            self._surface.setGeometry(self.rect())
+
+    @Slot()
     def _collapse(self) -> None:
         self._surface.hide()
         self.setFixedSize(104, 62)
@@ -467,7 +505,7 @@ class RagbaarWindow(QWidget):
     @Slot()
     def _expand(self) -> None:
         self._collapsed.hide()
-        self.setFixedSize(390, 280)
+        self.setFixedSize(390, 280 if self._details_expanded else 190)
         self._surface.show()
 
     @Slot()

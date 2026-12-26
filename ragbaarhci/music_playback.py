@@ -182,7 +182,7 @@ class JuceAudioBridge:
 class MusicPlayback:
     """Consume captured event summaries away from both the Qt and audio threads."""
 
-    default_tempo_bpm = 80
+    default_tempo_bpm = 60
     minimum_tempo_bpm = 40
     maximum_tempo_bpm = 160
     clock_subdivision = 4
@@ -318,8 +318,34 @@ class MusicPlayback:
         movement_deadline: float | None = None
         current_tempo = self.tempo_bpm
         tick_duration = self._clock_interval(current_tempo)
-        next_tick = time.monotonic()
-        first_tick = True
+
+        startup_frame = generator.next_frame(melody_top_n=1)
+        for _ in range(3):
+            if np.any(startup_frame):
+                break
+            startup_frame = generator.next_frame(melody_top_n=1)
+
+        startup_time = time.monotonic()
+        startup_melody = (
+            np.flatnonzero(startup_frame[Pop909Generator.melody_slice])
+            + Pop909Generator.pitch_low
+        )
+        if startup_melody.size:
+            if audio.note_on(1, int(startup_melody[0]), self._velocity_for("startup")):
+                scheduled_offs.append((startup_time + 2.0 * tick_duration, 1, int(startup_melody[0])))
+            else:
+                self._report_status("Piano command queue is full")
+
+        startup_accompaniment = (
+            np.flatnonzero(startup_frame[Pop909Generator.accompaniment_slice])
+            + Pop909Generator.pitch_low
+        )
+        for pitch in startup_accompaniment:
+            if not audio.note_on(10, int(pitch), 0.50):
+                self._report_status("Piano command queue is full")
+        self._accompaniment_notes = {int(pitch) for pitch in startup_accompaniment}
+        self._report_status(f"Music started · {current_tempo} BPM")
+        next_tick = time.monotonic() + tick_duration
 
         while not self._stop_event.is_set():
             now = time.monotonic()
@@ -388,21 +414,7 @@ class MusicPlayback:
                     new_triggers.append(event)
 
             triggers = new_triggers + scroll_triggers
-            startup_tick = first_tick
-            if startup_tick and not triggers:
-                triggers.append(_MusicInput(
-                    source="startup",
-                    action="onset",
-                    identifier="startup_melody",
-                    event_class="startup",
-                ))
             frame = generator.next_frame(melody_top_n=len(triggers))
-            if startup_tick and not np.any(frame):
-                for _ in range(3):
-                    frame = generator.next_frame(melody_top_n=len(triggers))
-                    if np.any(frame):
-                        break
-            first_tick = False
             melody_pitches = np.flatnonzero(frame[Pop909Generator.melody_slice]) + Pop909Generator.pitch_low
 
             for event, pitch in zip(triggers, melody_pitches):
@@ -420,8 +432,6 @@ class MusicPlayback:
                 started_at = time.monotonic()
                 if event.source == "scroll":
                     scheduled_offs.append((started_at + self.scroll_note_duration, channel, note))
-                elif event.source == "startup":
-                    scheduled_offs.append((started_at + 2.0 * tick_duration, channel, note))
                 else:
                     active_notes[event.identifier] = (note, channel, started_at)
                     if event.source == "mouse_move":

@@ -35,11 +35,11 @@ class _FakeAudio:
 
 
 class MusicPlaybackTests(unittest.TestCase):
-    def test_tempo_defaults_to_80_and_can_change(self) -> None:
+    def test_tempo_defaults_to_60_and_can_change(self) -> None:
         playback = MusicPlayback()
 
-        self.assertEqual(playback.tempo_bpm, 80)
-        self.assertEqual(playback._clock_interval(playback.tempo_bpm), 60.0 / 320.0)
+        self.assertEqual(playback.tempo_bpm, 60)
+        self.assertEqual(playback._clock_interval(playback.tempo_bpm), 0.25)
 
         playback.set_tempo(120)
         self.assertEqual(playback.tempo_bpm, 120)
