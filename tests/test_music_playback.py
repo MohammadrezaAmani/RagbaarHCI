@@ -57,6 +57,9 @@ class _FakeAudio:
         self.master_volumes.append(volume)
         return True
 
+    def set_reverb_mix(self, wet_mix: float) -> bool:
+        return True
+
     def all_notes_off(self) -> None:
         pass
 
@@ -99,6 +102,37 @@ class MusicPlaybackTests(unittest.TestCase):
         self.assertEqual(playback.volume_percent, 55)
         playback.set_volume(101)
         self.assertEqual(playback.volume_percent, 100)
+
+    def test_bass_and_dense_instruments_use_arrangement_profiles(self) -> None:
+        bass = next(
+            index for index, option in enumerate(MusicPlayback.instrument_options)
+            if option[0] == "Bass Guitar"
+        )
+        pad = next(
+            index for index, option in enumerate(MusicPlayback.instrument_options)
+            if option[0] == "Sweep Pad"
+        )
+        violin = next(
+            index for index, option in enumerate(MusicPlayback.instrument_options)
+            if option[0] == "Violin"
+        )
+
+        self.assertEqual(MusicPlayback.instrument_options[bass][2], 33)
+        self.assertEqual(MusicPlayback._arrange_melody_note(60, bass), 48)
+        self.assertEqual(MusicPlayback._arrange_accompaniment_notes(
+            [55, 60, 67], bass
+        ), [43, 48])
+        self.assertLessEqual(
+            len(MusicPlayback._arrange_accompaniment_notes(
+                [36, 48, 55, 60, 67, 72], pad
+            )),
+            3,
+        )
+        accompaniment = MusicPlayback._arrange_accompaniment_notes(
+            [48, 55, 60, 67, 72], violin
+        )
+        self.assertLessEqual(len(accompaniment), 2)
+        self.assertLess(MusicPlayback._accompaniment_velocity_for(pad), 0.20)
 
     def test_held_key_note_only_ends_on_release(self) -> None:
         playback = MusicPlayback()
@@ -198,8 +232,13 @@ class MusicPlaybackTests(unittest.TestCase):
 
         self.assertFalse(thread.is_alive())
         self.assertEqual(audio.master_volumes, [1.0, 0.42])
-        self.assertIn((1, 60, 0.744), audio.note_ons)
-        self.assertIn((10, 60, 0.30), audio.note_ons)
+        startup_melody_velocity = next(
+            velocity
+            for channel, _note, velocity in audio.note_ons
+            if channel == 1
+        )
+        self.assertAlmostEqual(startup_melody_velocity, 0.53568, places=5)
+        self.assertIn((10, 60, 0.14), audio.note_ons)
         self.assertEqual(audio.instrument_selections, [1])
         self.assertEqual(audio.preset_selections, [95])
         self.assertEqual(
@@ -210,7 +249,7 @@ class MusicPlaybackTests(unittest.TestCase):
                 ("Sweep Pad", 1, 95),
                 ("Electric Guitar", 1, 27),
                 ("Violin", 1, 40),
-                ("Bass Guitar", 1, 32),
+                ("Bass Guitar", 1, 33),
             ),
         )
 

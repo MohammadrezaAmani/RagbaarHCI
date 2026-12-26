@@ -234,7 +234,23 @@ class MusicPlayback:
         ("Sweep Pad", 1, 95),
         ("Electric Guitar", 1, 27),
         ("Violin", 1, 40),
-        ("Bass Guitar", 1, 32),
+        ("Bass Guitar", 1, 33),
+    )
+    instrument_reverb_mix = (
+        0.10,
+        0.07,
+        0.12,
+        0.08,
+        0.06,
+        0.025,
+    )
+    instrument_accompaniment_limits = (
+        8,
+        6,
+        3,
+        5,
+        2,
+        2,
     )
     accompaniment_velocity = 0.30
     melody_velocity_gain = 1.2
@@ -409,6 +425,7 @@ class MusicPlayback:
             current_volume = requested_volume
         if not self._apply_instrument(audio, current_instrument):
             self._report_status("Instrument selection command queue is full")
+        audio.set_reverb_mix(self.instrument_reverb_mix[current_instrument])
 
         startup_frame = generator.next_frame(melody_top_n=1)
         for _ in range(3):
@@ -422,24 +439,42 @@ class MusicPlayback:
             + Pop909Generator.pitch_low
         )
         if startup_melody.size:
-            if audio.note_on(1, int(startup_melody[0]), self._velocity_for("startup")):
+            startup_note = self._arrange_melody_note(int(startup_melody[0]), current_instrument)
+            if audio.note_on(
+                1,
+                startup_note,
+                self._velocity_for("startup", current_instrument),
+            ):
                 scheduled_offs.append((
                     startup_time + 2.0 * tick_duration,
                     1,
-                    int(startup_melody[0]),
+                    startup_note,
                     None,
                 ))
             else:
                 self._report_status("Audio command queue is full")
 
-        startup_accompaniment = (
+        startup_accompaniment = self._arrange_accompaniment_notes(
             np.flatnonzero(startup_frame[Pop909Generator.accompaniment_slice])
-            + Pop909Generator.pitch_low
+            + Pop909Generator.pitch_low,
+            current_instrument,
         )
         for pitch in startup_accompaniment:
-            if not audio.note_on(10, int(pitch), self.accompaniment_velocity):
+            if not audio.note_on(
+                10,
+                int(pitch),
+                self._accompaniment_velocity_for(current_instrument),
+            ):
                 self._report_status("Audio command queue is full")
-        self._accompaniment_notes = {int(pitch) for pitch in startup_accompaniment}
+        self._accompaniment_notes = {
+            int(pitch) for pitch in (
+                np.flatnonzero(startup_frame[Pop909Generator.accompaniment_slice])
+                + Pop909Generator.pitch_low
+            )
+        }
+        self._rendered_accompaniment_notes = {
+            int(pitch) for pitch in startup_accompaniment
+        }
         self._report_status(f"Music started · {current_tempo} BPM")
         next_tick = time.monotonic() + tick_duration
 
@@ -447,13 +482,22 @@ class MusicPlayback:
             now = time.monotonic()
             requested_instrument = self.instrument_selection
             if requested_instrument != current_instrument:
-                previous_engine_index = self.instrument_options[current_instrument][1]
-                next_engine_index = self.instrument_options[requested_instrument][1]
                 if self._apply_instrument(audio, requested_instrument):
+                    audio.set_reverb_mix(self.instrument_reverb_mix[requested_instrument])
+                    for note in sorted(getattr(self, "_rendered_accompaniment_notes", set())):
+                        audio.note_off(10, note)
                     current_instrument = requested_instrument
-                    if previous_engine_index != next_engine_index:
-                        for note in sorted(self._accompaniment_notes):
-                            audio.note_on(10, note, self.accompaniment_velocity)
+                    current_accompaniment = self._arrange_accompaniment_notes(
+                        np.asarray(sorted(self._accompaniment_notes), dtype=np.int16),
+                        requested_instrument,
+                    )
+                    for note in sorted(current_accompaniment):
+                        audio.note_on(
+                            10,
+                            note,
+                            self._accompaniment_velocity_for(requested_instrument),
+                        )
+                    self._rendered_accompaniment_notes = set(current_accompaniment)
                 else:
                     self._report_status("Instrument selection command queue is full")
 
@@ -589,7 +633,7 @@ class MusicPlayback:
             melody_pitches = np.flatnonzero(frame[Pop909Generator.melody_slice]) + Pop909Generator.pitch_low
 
             for trigger_index, (event, pitch) in enumerate(zip(triggers, melody_pitches)):
-                note = int(pitch)
+                note = self._arrange_melody_note(int(pitch), current_instrument)
                 previous = active_notes.pop(event.identifier, None)
                 if previous is not None:
                     scheduled_offs.append((
@@ -609,7 +653,7 @@ class MusicPlayback:
                         and pending_off[2] == note
                     )
                 ]
-                velocity = self._velocity_for(event.event_class)
+                velocity = self._velocity_for(event.event_class, current_instrument)
                 if not audio.note_on(channel, note, velocity):
                     self._report_status("Audio command queue is full")
                     continue
@@ -630,17 +674,26 @@ class MusicPlayback:
                     if event.source == "mouse_move":
                         movement_deadline = started_at + self.mouse_gesture_hold
 
-            accompaniment_pitches = (
+            raw_accompaniment_pitches = (
                 np.flatnonzero(frame[Pop909Generator.accompaniment_slice])
                 + Pop909Generator.pitch_low
             )
-            current_accompaniment = {int(note) for note in accompaniment_pitches}
-            previous_accompaniment = getattr(self, "_accompaniment_notes", set())
-            for note in sorted(current_accompaniment - previous_accompaniment):
-                audio.note_on(10, note, self.accompaniment_velocity)
-            for note in sorted(previous_accompaniment - current_accompaniment):
+            raw_accompaniment = {int(note) for note in raw_accompaniment_pitches}
+            rendered_accompaniment = set(self._arrange_accompaniment_notes(
+                np.asarray(sorted(raw_accompaniment), dtype=np.int16),
+                current_instrument,
+            ))
+            previous_accompaniment = getattr(self, "_rendered_accompaniment_notes", set())
+            for note in sorted(rendered_accompaniment - previous_accompaniment):
+                audio.note_on(
+                    10,
+                    note,
+                    self._accompaniment_velocity_for(current_instrument),
+                )
+            for note in sorted(previous_accompaniment - rendered_accompaniment):
                 audio.note_off(10, note)
-            self._accompaniment_notes = current_accompaniment
+            self._accompaniment_notes = raw_accompaniment
+            self._rendered_accompaniment_notes = rendered_accompaniment
 
             now = time.monotonic()
             next_tick += tick_duration
@@ -658,7 +711,7 @@ class MusicPlayback:
         return preset is None or audio.select_soundfont_preset(preset)
 
     @classmethod
-    def _velocity_for(cls, event_class: str) -> float:
+    def _velocity_for(cls, event_class: str, instrument_selection: int = 0) -> float:
         if event_class.startswith("mousemove"):
             base_velocity = 0.42
         elif event_class.startswith("scroll_"):
@@ -669,4 +722,53 @@ class MusicPlayback:
             base_velocity = 0.72
         else:
             base_velocity = 0.62
-        return min(1.0, base_velocity * cls.melody_velocity_gain)
+        instrument_gain = (
+            1.0,
+            0.92,
+            0.72,
+            0.88,
+            0.78,
+            0.82,
+        )[instrument_selection]
+        return min(1.0, base_velocity * cls.melody_velocity_gain * instrument_gain)
+
+    @classmethod
+    def _accompaniment_velocity_for(cls, instrument_selection: int) -> float:
+        return (
+            0.30,
+            0.24,
+            0.14,
+            0.20,
+            0.15,
+            0.22,
+        )[instrument_selection]
+
+    @classmethod
+    def _arrange_melody_note(cls, note: int, instrument_selection: int) -> int:
+        if cls.instrument_options[instrument_selection][0] == "Bass Guitar":
+            return int(np.clip(note - 12, 28, 55))
+        if cls.instrument_options[instrument_selection][0] == "Violin":
+            return int(np.clip(note, 55, 84))
+        return int(np.clip(note, 21, 108))
+
+    @classmethod
+    def _arrange_accompaniment_notes(
+        cls,
+        pitches: object,
+        instrument_selection: int,
+    ) -> list[int]:
+        name = cls.instrument_options[instrument_selection][0]
+        arranged = [int(pitch) for pitch in pitches]
+        if name == "Bass Guitar":
+            arranged = [int(np.clip(pitch - 12, 28, 55)) for pitch in arranged]
+            arranged = sorted(set(arranged))[:2]
+        elif name == "Violin":
+            arranged = [int(np.clip(pitch, 55, 84)) for pitch in arranged]
+            arranged = sorted(set(arranged))[-2:]
+        elif name == "Sweep Pad":
+            arranged = [int(np.clip(pitch, 36, 84)) for pitch in arranged]
+            arranged = sorted(set(arranged))[-3:]
+        else:
+            limit = cls.instrument_accompaniment_limits[instrument_selection]
+            arranged = sorted(set(arranged))[-limit:]
+        return arranged
