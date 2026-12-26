@@ -1,5 +1,6 @@
 #include "ragbaar/audio/AudioEngine.h"
 
+#include "ragbaar/audio/SoundFontPiano.h"
 #include "ragbaar/audio/Synthesizer.h"
 
 #include <algorithm>
@@ -9,8 +10,11 @@
 namespace ragbaar::audio
 {
 
-AudioEngine::AudioEngine()
+AudioEngine::AudioEngine(juce::File pianoSoundfont)
 {
+    if (pianoSoundfont.getFullPathName().isNotEmpty())
+        instruments_.addInstrument(std::make_unique<SoundFontPiano>(pianoSoundfont));
+
     instruments_.addInstrument(std::make_unique<Synthesizer>("Soft Sine", 0.0f));
     instruments_.addInstrument(std::make_unique<Synthesizer>("Warm Sine", 0.18f));
 }

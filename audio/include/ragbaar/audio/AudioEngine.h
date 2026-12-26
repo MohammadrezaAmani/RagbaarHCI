@@ -15,7 +15,7 @@ namespace ragbaar::audio
 class AudioEngine final : private juce::AudioIODeviceCallback
 {
 public:
-    AudioEngine();
+    explicit AudioEngine(juce::File pianoSoundfont = {});
     ~AudioEngine() override;
 
     AudioEngine(const AudioEngine&) = delete;

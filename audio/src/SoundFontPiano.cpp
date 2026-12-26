@@ -1,0 +1,127 @@
+#include "ragbaar/audio/SoundFontPiano.h"
+
+#include "ragbaar/audio/AudioCommand.h"
+
+#define TSF_IMPLEMENTATION
+#include "tsf.h"
+
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+
+namespace ragbaar::audio
+{
+
+namespace
+{
+constexpr int maximumVoices = 128;
+constexpr float soundfontGainDb = 4.0f;
+constexpr float outputHeadroom = 0.94f;
+constexpr float limiterDrive = 1.45f;
+
+int toSoundFontChannel(std::uint8_t channel) noexcept
+{
+    return juce::jlimit(0, 15, static_cast<int>(channel) - 1);
+}
+}
+
+SoundFontPiano::SoundFontPiano(const juce::File& soundfontFile)
+    : soundfont_(tsf_load_filename(soundfontFile.getFullPathName().toRawUTF8()), &tsf_close)
+{
+    if (!soundfont_)
+        throw std::runtime_error("TinySoundFont could not load the piano SoundFont");
+
+    if (!tsf_set_max_voices(soundfont_.get(), maximumVoices))
+        throw std::runtime_error("TinySoundFont could not preallocate piano voices");
+
+    for (int channel = 0; channel < 16; ++channel)
+    {
+        if (!tsf_channel_set_presetnumber(soundfont_.get(), channel, 0, 0))
+            throw std::runtime_error("The piano SoundFont has no default piano preset");
+        tsf_channel_set_volume(soundfont_.get(), channel, 1.0f);
+    }
+}
+
+SoundFontPiano::~SoundFontPiano() = default;
+
+juce::String SoundFontPiano::getName() const
+{
+    return "FreePats Upright Piano";
+}
+
+void SoundFontPiano::prepare(double sampleRate, int maximumBlockSize)
+{
+    sampleRate_ = sampleRate > 0.0 ? sampleRate : 44100.0;
+    maximumBlockSize_ = juce::jmax(1, maximumBlockSize);
+    renderScratch_.resize(static_cast<std::size_t>(maximumBlockSize_) * 2U);
+    tsf_set_output(soundfont_.get(), TSF_STEREO_INTERLEAVED,
+                   static_cast<int>(sampleRate_), soundfontGainDb);
+}
+
+void SoundFontPiano::handleCommand(const AudioCommand& command) noexcept
+{
+    const auto channel = toSoundFontChannel(command.channel);
+    switch (command.type)
+    {
+        case CommandType::noteOn:
+            if (command.velocity > 0.0f)
+                tsf_channel_note_on(soundfont_.get(), channel, command.note, command.velocity);
+            else
+                tsf_channel_note_off(soundfont_.get(), channel, command.note);
+            break;
+
+        case CommandType::noteOff:
+            tsf_channel_note_off(soundfont_.get(), channel, command.note);
+            break;
+
+        case CommandType::pitchBend:
+            tsf_channel_set_pitchwheel(soundfont_.get(), channel, command.pitchWheel);
+            break;
+
+        case CommandType::allNotesOff:
+            allNotesOff(command.channel);
+            break;
+
+        case CommandType::selectInstrument:
+            break;
+    }
+}
+
+void SoundFontPiano::render(juce::AudioBuffer<float>& output, int numSamples) noexcept
+{
+    if (numSamples <= 0 || numSamples > maximumBlockSize_
+        || output.getNumChannels() < 1 || renderScratch_.size() < static_cast<std::size_t>(numSamples) * 2U)
+        return;
+
+    tsf_render_float(soundfont_.get(), renderScratch_.data(), numSamples, 0);
+    auto* left = output.getWritePointer(0);
+    auto* right = output.getNumChannels() > 1 ? output.getWritePointer(1) : nullptr;
+    for (int sample = 0; sample < numSamples; ++sample)
+    {
+        const auto leftSample = renderScratch_[static_cast<std::size_t>(sample) * 2U];
+        const auto rightSample = renderScratch_[static_cast<std::size_t>(sample) * 2U + 1U];
+        left[sample] += std::tanh(leftSample * limiterDrive) * outputHeadroom;
+        if (right != nullptr)
+            right[sample] += std::tanh(rightSample * limiterDrive) * outputHeadroom;
+    }
+}
+
+void SoundFontPiano::allNotesOff(int channel) noexcept
+{
+    if (channel <= 0)
+    {
+        for (int midiChannel = 0; midiChannel < 16; ++midiChannel)
+            tsf_channel_note_off_all(soundfont_.get(), midiChannel);
+        return;
+    }
+
+    tsf_channel_note_off_all(soundfont_.get(), juce::jlimit(0, 15, channel - 1));
+}
+
+void SoundFontPiano::reset() noexcept
+{
+    for (int channel = 0; channel < 16; ++channel)
+        tsf_channel_sounds_off_all(soundfont_.get(), channel);
+}
+
+} // namespace ragbaar::audio

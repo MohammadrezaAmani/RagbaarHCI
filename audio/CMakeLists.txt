@@ -17,9 +17,11 @@ FetchContent_MakeAvailable(JUCE)
 add_library(ragbaar_audio STATIC
     src/AudioEngine.cpp
     src/InstrumentManager.cpp
+    src/SoundFontPiano.cpp
     src/Synthesizer.cpp
 )
 target_include_directories(ragbaar_audio PUBLIC include)
+target_include_directories(ragbaar_audio SYSTEM PRIVATE third_party/tinysoundfont)
 target_compile_features(ragbaar_audio PUBLIC cxx_std_17)
 target_compile_definitions(ragbaar_audio PUBLIC
     JUCE_WEB_BROWSER=0
@@ -52,4 +54,9 @@ target_link_libraries(ragbaar_audio_demo PRIVATE
     juce::juce_gui_extra
     juce::juce_recommended_config_flags
     juce::juce_recommended_warning_flags
+)
+add_custom_command(TARGET ragbaar_audio_demo POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/../ragbaarhci/assets/audio/FreePats-Upright-Piano-KW.sf2"
+        "$<TARGET_FILE_DIR:ragbaar_audio_demo>/FreePats-Upright-Piano-KW.sf2"
 )

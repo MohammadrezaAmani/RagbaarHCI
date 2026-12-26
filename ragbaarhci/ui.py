@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import signal
+import time
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QThread, QTimer, Qt, Signal, Slot
 from PySide6.QtGui import QCloseEvent, QMouseEvent
@@ -21,7 +22,7 @@ from ragbaarhci.music_playback import MusicPlayback
 class CaptureWorker(QObject):
     """Own the listeners on a Qt worker thread, keeping the UI responsive."""
 
-    event_received = Signal(str)
+    event_received = Signal(str, str, str, str)
     status_changed = Signal(str, bool)
     stopped = Signal()
 
@@ -34,7 +35,7 @@ class CaptureWorker(QObject):
         self._health_timer.timeout.connect(self._check_health)
 
     @Slot()
-    def start_monitoring(self) -> None:
+    def start_listening(self) -> None:
         try:
             self._capture.start(self._on_captured_event)
         except Exception as error:
@@ -45,16 +46,16 @@ class CaptureWorker(QObject):
             return
 
         self._health_timer.start()
-        self.status_changed.emit("Monitoring active · starting LSTM audio", True)
+        self.status_changed.emit("Listening · starting Pop909 piano", True)
         try:
             self._music.start(
                 lambda message: self.status_changed.emit(message, self._capture.running)
             )
         except Exception as error:
-            self.status_changed.emit(f"Monitoring active · music unavailable: {error}", True)
+            self.status_changed.emit(f"Listening · sound unavailable: {error}", True)
 
     @Slot()
-    def stop_monitoring(self) -> None:
+    def stop_listening(self) -> None:
         self._health_timer.stop()
         errors: list[str] = []
         try:
@@ -69,7 +70,7 @@ class CaptureWorker(QObject):
         active = self._capture.running
         if active:
             self._health_timer.start()
-        message = "; ".join(errors) if errors else "Monitoring stopped"
+        message = "; ".join(errors) if errors else "Listening paused"
         self.status_changed.emit(message, active)
 
     @Slot()
@@ -89,7 +90,12 @@ class CaptureWorker(QObject):
         self.stopped.emit()
 
     def _on_captured_event(self, captured: CapturedInput) -> None:
-        self.event_received.emit(captured.summary)
+        self.event_received.emit(
+            captured.summary,
+            captured.identifier,
+            captured.action,
+            captured.event_class,
+        )
         self._music.submit(captured)
 
     @Slot()
@@ -109,7 +115,7 @@ class CaptureWorker(QObject):
             active = self._capture.running
             if active:
                 self._health_timer.start()
-            self.status_changed.emit(f"Capture failed: {error}", active)
+            self.status_changed.emit(f"Listening unavailable: {error}", active)
 
 
 class RagbaarWindow(QWidget):
@@ -119,8 +125,8 @@ class RagbaarWindow(QWidget):
 
     def __init__(self) -> None:
         super().__init__()
-        self._monitoring = False
-        self._monitoring_requested = False
+        self._listening = False
+        self._listening_requested = False
         self._shutdown_requested = False
         self._allow_close = False
         self._drag_offset: QPoint | None = None
@@ -141,10 +147,16 @@ class RagbaarWindow(QWidget):
         self._thread = QThread(self)
         self._worker = CaptureWorker()
         self._worker.moveToThread(self._thread)
-        self.start_requested.connect(self._worker.start_monitoring)
-        self.stop_requested.connect(self._worker.stop_monitoring)
+        self.start_requested.connect(self._worker.start_listening)
+        self.stop_requested.connect(self._worker.stop_listening)
         self.shutdown_requested.connect(self._worker.shutdown)
         self._worker.event_received.connect(self._show_event)
+        self._active_triggers: dict[str, str] = {}
+        self._trigger_expirations: dict[str, float] = {}
+        self._trigger_timer = QTimer(self)
+        self._trigger_timer.setInterval(100)
+        self._trigger_timer.timeout.connect(self._expire_triggers)
+        self._trigger_timer.start()
         self._worker.status_changed.connect(self._set_status)
         self._worker.stopped.connect(
             self._thread.quit,
@@ -195,7 +207,7 @@ class RagbaarWindow(QWidget):
         self._status_row.setSpacing(8)
         self._status_dot = QLabel("●")
         self._status_dot.setObjectName("statusDot")
-        self._status_text = QLabel("Monitoring stopped")
+        self._status_text = QLabel("Paused")
         self._status_text.setObjectName("statusText")
         self._status_row.addWidget(self._status_dot)
         self._status_row.addWidget(self._status_text)
@@ -207,12 +219,12 @@ class RagbaarWindow(QWidget):
         event_layout = QVBoxLayout(self._event_card)
         event_layout.setContentsMargins(13, 10, 13, 11)
         event_layout.setSpacing(5)
-        latest = QLabel("LATEST INPUT")
-        latest.setObjectName("eyebrow")
-        self._event_text = QLabel("Start monitoring to capture input")
+        triggers_heading = QLabel("ACTIVE TRIGGERS")
+        triggers_heading.setObjectName("eyebrow")
+        self._event_text = QLabel("No active triggers")
         self._event_text.setObjectName("eventText")
         self._event_text.setWordWrap(True)
-        event_layout.addWidget(latest)
+        event_layout.addWidget(triggers_heading)
         event_layout.addWidget(self._event_text)
         surface_layout.addWidget(self._event_card)
 
@@ -221,9 +233,9 @@ class RagbaarWindow(QWidget):
         self._privacy = QLabel("Key IDs only · no typed text stored")
         self._privacy.setObjectName("privacy")
         footer.addWidget(self._privacy, 1)
-        self._toggle_button = QPushButton("Start monitoring")
+        self._toggle_button = QPushButton("Start listening")
         self._toggle_button.setObjectName("toggleButton")
-        self._toggle_button.clicked.connect(self._toggle_monitoring)
+        self._toggle_button.clicked.connect(self._toggle_listening)
         footer.addWidget(self._toggle_button)
         surface_layout.addLayout(footer)
 
@@ -332,32 +344,72 @@ class RagbaarWindow(QWidget):
         return super().eventFilter(watched, event)
 
     @Slot()
-    def _toggle_monitoring(self) -> None:
-        if self._monitoring_requested:
-            self._monitoring_requested = False
-            self._toggle_button.setText("Stopping…")
+    def _toggle_listening(self) -> None:
+        if self._listening_requested:
+            self._listening_requested = False
+            self._toggle_button.setText("Pausing…")
             self._toggle_button.setEnabled(False)
             self.stop_requested.emit()
         else:
-            self._monitoring_requested = True
+            self._listening_requested = True
             self._toggle_button.setText("Starting…")
             self._toggle_button.setEnabled(False)
             self.start_requested.emit()
 
     @Slot(str, bool)
-    def _set_status(self, message: str, monitoring: bool) -> None:
-        self._monitoring = monitoring
-        self._monitoring_requested = monitoring
+    def _set_status(self, message: str, listening: bool) -> None:
+        self._listening = listening
+        self._listening_requested = listening
+        if not listening:
+            self._active_triggers.clear()
+            self._trigger_expirations.clear()
+            self._render_active_triggers()
         self._status_text.setText(message)
-        active_color = "#83e0b1" if monitoring else "#738094"
+        active_color = "#83e0b1" if listening else "#738094"
         self._status_dot.setStyleSheet(f"color: {active_color};")
         self._compact_dot.setStyleSheet(f"color: {active_color};")
         self._toggle_button.setEnabled(True)
-        self._toggle_button.setText("Stop monitoring" if monitoring else "Start monitoring")
+        self._toggle_button.setText("Pause listening" if listening else "Start listening")
 
-    @Slot(str)
-    def _show_event(self, summary: str) -> None:
-        self._event_text.setText(summary)
+    @Slot(str, str, str, str)
+    def _show_event(self, summary: str, identifier: str, action: str, event_class: str) -> None:
+        if not self._listening:
+            return
+        now = time.monotonic()
+        if action == "release":
+            self._active_triggers.pop(identifier, None)
+            self._trigger_expirations.pop(identifier, None)
+        elif action == "onset" or action == "pulse":
+            if event_class.startswith("mousemove_"):
+                label = f"Mouse {event_class.removeprefix('mousemove_')}"
+            elif event_class.startswith("scroll_"):
+                label = f"Scroll {event_class.removeprefix('scroll_')}"
+            else:
+                label = summary.partition(" ·")[0]
+            self._active_triggers[identifier] = label
+            if action == "pulse":
+                self._trigger_expirations[identifier] = now + 0.30
+            elif event_class.startswith("mousemove"):
+                self._trigger_expirations[identifier] = now + 0.45
+            else:
+                self._trigger_expirations.pop(identifier, None)
+        elif action == "hold" and identifier == "mouse_move":
+            self._trigger_expirations[identifier] = now + 0.45
+        self._render_active_triggers()
+
+    @Slot()
+    def _expire_triggers(self) -> None:
+        now = time.monotonic()
+        expired = [key for key, deadline in self._trigger_expirations.items() if deadline <= now]
+        for key in expired:
+            self._trigger_expirations.pop(key, None)
+            self._active_triggers.pop(key, None)
+        if expired:
+            self._render_active_triggers()
+
+    def _render_active_triggers(self) -> None:
+        labels = list(dict.fromkeys(self._active_triggers.values()))
+        self._event_text.setText(" · ".join(labels) if labels else "No active triggers")
 
     @Slot()
     def _collapse(self) -> None:

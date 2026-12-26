@@ -5,6 +5,12 @@ namespace ragbaar::audio::demo
 
 namespace
 {
+juce::File pianoSoundfontForDemo()
+{
+    return juce::File::getSpecialLocation(juce::File::currentExecutableFile)
+        .getSiblingFile("FreePats-Upright-Piano-KW.sf2");
+}
+
 bool isBlackPitchClass(int pitchClass) noexcept
 {
     return pitchClass == 1 || pitchClass == 3 || pitchClass == 6
@@ -173,6 +179,8 @@ void PianoKeyboardComponent::setActiveNote(int note) noexcept
 }
 
 DemoComponent::DemoComponent()
+    : engine_(pianoSoundfontForDemo()),
+      keyboard_(engine_)
 {
     setSize(780, 260);
     const auto deviceError = engine_.initialise();

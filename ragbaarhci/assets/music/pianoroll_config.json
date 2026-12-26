@@ -1,0 +1,13 @@
+{
+    "pitch_lo": 21,
+    "pitch_hi": 108,
+    "num_pitches": 88,
+    "num_channels": 2,
+    "channel_names": [
+        "melody",
+        "accompaniment"
+    ],
+    "frame_size": 176,
+    "steps_per_beat": 4,
+    "sequence_length": 64
+}

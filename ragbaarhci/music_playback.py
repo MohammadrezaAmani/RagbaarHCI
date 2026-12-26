@@ -1,4 +1,4 @@
-"""Background LSTM inference and JUCE note playback for captured input."""
+"""Pop909 inference and JUCE note playback, independent of the UI thread."""
 
 from __future__ import annotations
 
@@ -23,9 +23,13 @@ class _MusicInput:
     event_class: str
 
 
-class OnnxMelodyGenerator:
-    """Run the bundled Essen LSTM and advance its note-token context."""
+class Pop909Generator:
+    """Frame-by-frame Pop909 LSTM inference and RagbaarNet-style sampling."""
 
+    pitch_low = 21
+    pitches_per_channel = 88
+    melody_slice = slice(0, 88)
+    accompaniment_slice = slice(88, 176)
     sequence_length = 64
 
     def __init__(self, assets_dir: Path) -> None:
@@ -37,32 +41,27 @@ class OnnxMelodyGenerator:
                 "'python -m pip install -r requirements.txt'."
             ) from error
 
-        model_path = assets_dir / "ragbaar_lstm_final.onnx"
-        mapping_path = assets_dir / "mapping.json"
-        dataset_path = assets_dir / "single_file_dataset.txt"
-        for path in (model_path, mapping_path, dataset_path):
+        model_path = assets_dir / "pop909.onnx"
+        config_path = assets_dir / "pianoroll_config.json"
+        seeds_path = assets_dir / "pop909_seeds.npz"
+        for path in (model_path, config_path, seeds_path):
             if not path.is_file():
-                raise RuntimeError(f"LSTM asset is missing: {path}")
+                raise RuntimeError(f"Pop909 asset is missing: {path}")
 
-        with mapping_path.open("r", encoding="utf-8") as mapping_file:
-            self.mapping: dict[str, int] = json.load(mapping_file)
-        self.reverse_mapping = {index: token for token, index in self.mapping.items()}
-        self.vocabulary_size = len(self.mapping)
-        self.valid_indices = np.asarray(
-            [index for index, token in self.reverse_mapping.items() if token.isdigit()],
-            dtype=np.int64,
-        )
-        if self.valid_indices.size == 0:
-            raise RuntimeError("The LSTM mapping contains no MIDI note tokens")
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        if (
+            config.get("pitch_lo") != self.pitch_low
+            or config.get("num_pitches") != self.pitches_per_channel
+            or config.get("num_channels") != 2
+            or config.get("frame_size") != 176
+            or config.get("sequence_length") != self.sequence_length
+        ):
+            raise RuntimeError("The bundled Pop909 piano-roll configuration is unsupported")
 
-        with dataset_path.open("r", encoding="utf-8") as dataset_file:
-            tokens = dataset_file.read().split()
-        if len(tokens) < self.sequence_length:
-            raise RuntimeError("The Essen LSTM seed corpus is shorter than 64 tokens")
-
-        self._rng = np.random.default_rng()
-        seed_start = int(self._rng.integers(0, len(tokens) - self.sequence_length + 1))
-        self._seed = tokens[seed_start:seed_start + self.sequence_length]
+        with np.load(seeds_path, allow_pickle=False) as archive:
+            seeds = np.asarray(archive["seeds"], dtype=np.float32)
+        if seeds.ndim != 3 or seeds.shape[1:] != (self.sequence_length, 176) or len(seeds) == 0:
+            raise RuntimeError(f"The Pop909 seed bank has an invalid shape: {seeds.shape}")
 
         options = ort.SessionOptions()
         options.intra_op_num_threads = 1
@@ -77,50 +76,56 @@ class OnnxMelodyGenerator:
         inputs = self._session.get_inputs()
         outputs = self._session.get_outputs()
         if len(inputs) != 1 or not outputs:
-            raise RuntimeError("The bundled LSTM has an unsupported ONNX input/output layout")
+            raise RuntimeError("The Pop909 ONNX model has an unsupported input/output layout")
         self._input_name = inputs[0].name
         self._output_name = outputs[0].name
 
-    def next_note(self) -> int:
-        indices = np.asarray(
-            [self.mapping.get(token, 0) for token in self._seed[-self.sequence_length:]],
-            dtype=np.int64,
-        )
-        one_hot = np.zeros(
-            (1, self.sequence_length, self.vocabulary_size),
-            dtype=np.float32,
-        )
-        one_hot[0, np.arange(self.sequence_length), indices] = 1.0
+        self._rng = np.random.default_rng()
+        seed_index = int(self._rng.integers(0, len(seeds)))
+        self._seed = seeds[seed_index].copy()
 
+    def next_frame(self, melody_top_n: int, temperature: float = 0.9) -> np.ndarray:
         output = self._session.run(
             [self._output_name],
-            {self._input_name: one_hot},
+            {self._input_name: self._seed[None, :, :].astype(np.float32, copy=False)},
         )[0]
-        logits = np.asarray(output, dtype=np.float64).reshape(-1)
-        if logits.size != self.vocabulary_size:
-            raise RuntimeError(
-                f"Unexpected LSTM output size {logits.size}; expected {self.vocabulary_size}"
-            )
+        logits = np.asarray(output, dtype=np.float32).reshape(-1)
+        if logits.size != 176 or not np.all(np.isfinite(logits)):
+            raise RuntimeError("Pop909 returned invalid piano-roll logits")
 
-        note_logits = logits[self.valid_indices]
-        note_logits -= np.max(note_logits)
-        probabilities = np.exp(note_logits)
-        probability_sum = probabilities.sum()
-        if not np.isfinite(probability_sum) or probability_sum <= 0.0:
-            raise RuntimeError("The LSTM returned invalid note probabilities")
-        probabilities /= probability_sum
+        probabilities = 1.0 / (1.0 + np.exp(-np.clip(logits / max(temperature, 1e-6), -40.0, 40.0)))
+        frame = np.zeros(176, dtype=np.float32)
 
-        selected_index = int(self._rng.choice(self.valid_indices, p=probabilities))
-        token = self.reverse_mapping[selected_index]
-        self._seed.append(token)
-        del self._seed[:-self.sequence_length]
-        return int(token)
+        melody_count = max(0, int(melody_top_n))
+        if melody_count:
+            melody = probabilities[self.melody_slice]
+            pool_size = min(len(melody), max(6, melody_count + 2))
+            pool = np.argpartition(melody, -pool_size)[-pool_size:]
+            pool = pool[melody[pool] > 0.01]
+            count = min(melody_count, len(pool))
+            if count:
+                weights = melody[pool].astype(np.float64)
+                weights /= weights.sum()
+                selected = self._rng.choice(pool, size=count, replace=False, p=weights)
+                frame[selected] = 1.0
+
+        accompaniment = probabilities[self.accompaniment_slice]
+        pool_size = min(len(accompaniment), 10)
+        pool = np.argpartition(accompaniment, -pool_size)[-pool_size:]
+        pool = pool[accompaniment[pool] > 0.4]
+        if len(pool):
+            active = self._rng.random(len(pool)) < accompaniment[pool]
+            frame[88 + pool[active]] = 1.0
+
+        self._seed[:-1] = self._seed[1:]
+        self._seed[-1] = frame
+        return frame
 
 
 class JuceAudioBridge:
     """Thin ctypes wrapper around the JUCE AudioEngine C ABI DLL."""
 
-    def __init__(self) -> None:
+    def __init__(self, soundfont_path: Path) -> None:
         project_root = Path(__file__).resolve().parents[1]
         candidates = (
             project_root / "audio" / "build-msvc" / "Release" / "RagbaarAudioBridge.dll",
@@ -132,31 +137,37 @@ class JuceAudioBridge:
                 "The JUCE audio bridge is not built. Run the CMake configure and "
                 "Release build commands in audio/README.md."
             )
+        if not soundfont_path.is_file():
+            raise RuntimeError(f"Piano SoundFont is missing: {soundfont_path}")
 
         self._library = ctypes.CDLL(str(library_path))
+        self._library.ragbaar_audio_create.argtypes = [ctypes.c_char_p]
         self._library.ragbaar_audio_create.restype = ctypes.c_void_p
         self._library.ragbaar_audio_last_error.restype = ctypes.c_char_p
         self._library.ragbaar_audio_destroy.argtypes = [ctypes.c_void_p]
         self._library.ragbaar_audio_note_on.argtypes = [
-            ctypes.c_void_p, ctypes.c_int, ctypes.c_float,
+            ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_float,
         ]
-        self._library.ragbaar_audio_note_off.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        self._library.ragbaar_audio_note_off.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
+        ]
         self._library.ragbaar_audio_all_notes_off.argtypes = [ctypes.c_void_p]
         self._library.ragbaar_audio_select_instrument.argtypes = [
             ctypes.c_void_p, ctypes.c_int,
         ]
 
-        self._handle = self._library.ragbaar_audio_create()
+        encoded_path = str(soundfont_path.resolve()).encode("utf-8")
+        self._handle = self._library.ragbaar_audio_create(encoded_path)
         if not self._handle:
             detail = self._library.ragbaar_audio_last_error()
             message = detail.decode("utf-8", errors="replace") if detail else "unknown error"
-            raise RuntimeError(f"JUCE could not initialize the Windows audio device: {message}")
+            raise RuntimeError(f"JUCE could not initialize the piano/audio device: {message}")
 
-    def note_on(self, note: int, velocity: float) -> bool:
-        return bool(self._library.ragbaar_audio_note_on(self._handle, note, velocity))
+    def note_on(self, channel: int, note: int, velocity: float) -> bool:
+        return bool(self._library.ragbaar_audio_note_on(self._handle, channel, note, velocity))
 
-    def note_off(self, note: int) -> bool:
-        return bool(self._library.ragbaar_audio_note_off(self._handle, note))
+    def note_off(self, channel: int, note: int) -> bool:
+        return bool(self._library.ragbaar_audio_note_off(self._handle, channel, note))
 
     def all_notes_off(self) -> None:
         if self._handle:
@@ -173,8 +184,9 @@ class MusicPlayback:
 
     tempo_bpm = 90
     clock_subdivision = 4
-    mouse_note_interval = 60.0 / (tempo_bpm * clock_subdivision)
-    mouse_note_duration = mouse_note_interval
+    clock_interval = 60.0 / (tempo_bpm * clock_subdivision)
+    mouse_gesture_hold = 0.35
+    scroll_note_duration = 0.25
     minimum_key_note_duration = 0.10
     maximum_key_note_duration = 4.0
 
@@ -183,7 +195,7 @@ class MusicPlayback:
         self._stop_event = threading.Event()
         self._ready_event = threading.Event()
         self._submit_lock = threading.Lock()
-        self._last_mouse_note = 0.0
+        self._last_scroll_note = 0.0
         self._thread: threading.Thread | None = None
         self._status_callback = None
 
@@ -196,7 +208,8 @@ class MusicPlayback:
             return
 
         self._status_callback = status_callback
-        self._last_mouse_note = 0.0
+        self._last_scroll_note = 0.0
+        self._accompaniment_notes: set[int] = set()
         self._ready_event.clear()
         self._stop_event.clear()
         self._thread = threading.Thread(
@@ -209,12 +222,12 @@ class MusicPlayback:
     def submit(self, event: CapturedInput) -> None:
         if not self.running or not self._ready_event.is_set():
             return
-        if event.source == "mouse_move":
+        if event.source == "scroll" and event.action == "pulse":
             now = time.monotonic()
             with self._submit_lock:
-                if now - self._last_mouse_note < self.mouse_note_interval:
+                if now - self._last_scroll_note < self.clock_interval:
                     return
-                self._last_mouse_note = now
+                self._last_scroll_note = now
 
         music_input = _MusicInput(
             source=event.source,
@@ -245,7 +258,7 @@ class MusicPlayback:
         self._stop_event.set()
         thread.join(timeout)
         if thread.is_alive():
-            raise RuntimeError("LSTM/audio worker did not stop within the timeout")
+            raise RuntimeError("Pop909/audio worker did not stop within the timeout")
         self._thread = None
         self._status_callback = None
         while True:
@@ -265,27 +278,28 @@ class MusicPlayback:
     def _run(self) -> None:
         audio = None
         try:
-            self._report_status("Monitoring active · loading Essen LSTM and audio")
+            self._report_status("Loading Pop909 piano and audio")
             assets_dir = Path(__file__).resolve().parent / "assets" / "music"
-            generator = OnnxMelodyGenerator(assets_dir)
-            audio = JuceAudioBridge()
+            soundfont_path = Path(__file__).resolve().parent / "assets" / "audio" / "FreePats-Upright-Piano-KW.sf2"
+            generator = Pop909Generator(assets_dir)
+            audio = JuceAudioBridge(soundfont_path)
             self._ready_event.set()
-            self._report_status("Monitoring active · LSTM and JUCE audio ready")
+            self._report_status("Pop909 piano ready · 90 BPM")
             self._play_events(generator, audio)
         except Exception as error:
-            self._report_status(f"Monitoring active · music unavailable: {error}")
+            self._report_status(f"Sound unavailable · {error}")
         finally:
             self._ready_event.clear()
             if audio is not None:
                 audio.all_notes_off()
                 audio.close()
 
-    def _play_events(self, generator: OnnxMelodyGenerator, audio: JuceAudioBridge) -> None:
-        active_notes: dict[str, tuple[int, float]] = {}
-        scheduled_offs: list[tuple[float, int]] = []
+    def _play_events(self, generator: Pop909Generator, audio: JuceAudioBridge) -> None:
+        active_notes: dict[str, tuple[int, int, float]] = {}
+        scheduled_offs: list[tuple[float, int, int]] = []
         pending_events: list[_MusicInput] = []
-        move_counter = 0
-        tick_duration = 60.0 / (self.tempo_bpm * self.clock_subdivision)
+        movement_deadline: float | None = None
+        tick_duration = self.clock_interval
         next_tick = time.monotonic() + tick_duration
 
         while not self._stop_event.is_set():
@@ -297,64 +311,108 @@ class MusicPlayback:
                 pass
 
             now = time.monotonic()
-            remaining_offs: list[tuple[float, int]] = []
-            for due_at, note in scheduled_offs:
+            remaining_offs: list[tuple[float, int, int]] = []
+            for due_at, channel, note in scheduled_offs:
                 if due_at <= now:
-                    audio.note_off(note)
+                    audio.note_off(channel, note)
                 else:
-                    remaining_offs.append((due_at, note))
+                    remaining_offs.append((due_at, channel, note))
             scheduled_offs = remaining_offs
+
+            if movement_deadline is not None and movement_deadline <= now:
+                movement = active_notes.pop("mouse_move", None)
+                if movement is not None:
+                    audio.note_off(movement[1], movement[0])
+                movement_deadline = None
 
             expired_keys = [
                 identifier
-                for identifier, (_, started_at) in active_notes.items()
-                if now - started_at >= self.maximum_key_note_duration
+                for identifier, (_, _, started_at) in active_notes.items()
+                if identifier != "mouse_move"
+                and now - started_at >= self.maximum_key_note_duration
             ]
             for identifier in expired_keys:
-                note, _ = active_notes.pop(identifier)
-                audio.note_off(note)
+                note, channel, _ = active_notes.pop(identifier)
+                audio.note_off(channel, note)
 
             if now < next_tick:
                 continue
 
             tick_events, pending_events = pending_events, []
+            new_triggers: list[_MusicInput] = []
+            scroll_triggers: list[_MusicInput] = []
             for event in tick_events:
                 if event.action == "release":
                     active = active_notes.pop(event.identifier, None)
                     if active is not None:
-                        note, started_at = active
-                        due_at = max(now, started_at + self.minimum_key_note_duration)
-                        scheduled_offs.append((due_at, note))
+                        note, channel, _ = active
+                        audio.note_off(channel, note)
+                    if event.identifier == "mouse_move":
+                        movement_deadline = None
                     continue
 
-                if event.source == "mouse_move":
-                    move_counter += 1
-                    identifier = f"mouse-move-{move_counter}"
-                else:
-                    identifier = event.identifier
-                    previous = active_notes.pop(identifier, None)
-                    if previous is not None:
-                        audio.note_off(previous[0])
+                if event.action == "hold":
+                    if event.identifier == "mouse_move" and "mouse_move" in active_notes:
+                        movement_deadline = now + self.mouse_gesture_hold
+                    continue
 
-                note = generator.next_note()
+                if event.action == "pulse":
+                    scroll_triggers.append(event)
+                elif event.action == "onset":
+                    new_triggers.append(event)
+
+            triggers = new_triggers + scroll_triggers
+            frame = generator.next_frame(melody_top_n=len(triggers))
+            melody_pitches = np.flatnonzero(frame[Pop909Generator.melody_slice]) + Pop909Generator.pitch_low
+
+            for event, pitch in zip(triggers, melody_pitches):
+                note = int(pitch)
+                previous = active_notes.pop(event.identifier, None)
+                if previous is not None:
+                    audio.note_off(previous[1], previous[0])
+
+                channel = 1
                 velocity = self._velocity_for(event.event_class)
-                if not audio.note_on(note, velocity):
-                    self._report_status("Monitoring active · JUCE note queue is full")
-                elif event.source == "mouse_move":
-                    scheduled_offs.append((time.monotonic() + self.mouse_note_duration, note))
+                if not audio.note_on(channel, note, velocity):
+                    self._report_status("Piano command queue is full")
+                    continue
+
+                started_at = time.monotonic()
+                if event.source == "scroll":
+                    scheduled_offs.append((started_at + self.scroll_note_duration, channel, note))
                 else:
-                    active_notes[identifier] = (note, time.monotonic())
+                    active_notes[event.identifier] = (note, channel, started_at)
+                    if event.source == "mouse_move":
+                        movement_deadline = started_at + self.mouse_gesture_hold
+
+            accompaniment_pitches = (
+                np.flatnonzero(frame[Pop909Generator.accompaniment_slice])
+                + Pop909Generator.pitch_low
+            )
+            current_accompaniment = {int(note) for note in accompaniment_pitches}
+            previous_accompaniment = getattr(self, "_accompaniment_notes", set())
+            for note in sorted(current_accompaniment - previous_accompaniment):
+                audio.note_on(10, note, 0.50)
+            for note in sorted(previous_accompaniment - current_accompaniment):
+                audio.note_off(10, note)
+            self._accompaniment_notes = current_accompaniment
 
             now = time.monotonic()
             next_tick += tick_duration
             if next_tick <= now:
                 next_tick = now + tick_duration
+
+        audio.all_notes_off()
+        self._accompaniment_notes = set()
+
     @staticmethod
     def _velocity_for(event_class: str) -> float:
-        if event_class == "mousemove":
-            return 0.34
+        if event_class.startswith("mousemove"):
+            return 0.42
+        if event_class.startswith("scroll_"):
+            return 0.48
         if event_class.startswith("click_"):
-            return 0.68
+            return 0.78
         if event_class in {"typing_space", "typing_newline"}:
-            return 0.62
-        return 0.52
+            return 0.72
+        return 0.62

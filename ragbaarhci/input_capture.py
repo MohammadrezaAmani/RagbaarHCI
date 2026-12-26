@@ -6,6 +6,7 @@ never read, and typed text is not retained or passed to the music generator.
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 from collections.abc import Callable
@@ -29,9 +30,19 @@ EventCallback = Callable[[CapturedInput], None]
 class InputCapture:
     """Manage pynput listeners and forward privacy-limited event summaries."""
 
+    directions = ("E", "NE", "N", "NW", "W", "SW", "S", "SE")
+    minimum_mouse_distance = 18
+    direction_confirm_samples = 2
+    mouse_gesture_hold = 0.35
+
     def __init__(self, mouse_interval: float = 0.08) -> None:
         self._mouse_interval = mouse_interval
         self._last_mouse_sample = 0.0
+        self._last_scroll_event = 0.0
+        self._last_mouse_position: tuple[int, int] | None = None
+        self._last_mouse_direction: int | None = None
+        self._pending_mouse_direction: int | None = None
+        self._pending_mouse_direction_count = 0
         self._lock = threading.Lock()
         self._held_keys: set[str] = set()
         self._callback: EventCallback | None = None
@@ -49,6 +60,11 @@ class InputCapture:
 
         self._callback = callback
         self._last_mouse_sample = 0.0
+        self._last_scroll_event = 0.0
+        self._last_mouse_position = None
+        self._last_mouse_direction = None
+        self._pending_mouse_direction = None
+        self._pending_mouse_direction_count = 0
         self._held_keys.clear()
         keyboard_listener = keyboard.Listener(
             on_press=self._on_key_press,
@@ -57,6 +73,7 @@ class InputCapture:
         mouse_listener = mouse.Listener(
             on_move=self._on_mouse_move,
             on_click=self._on_mouse_click,
+            on_scroll=self._on_mouse_scroll,
         )
         self._keyboard_listener = keyboard_listener
         self._mouse_listener = mouse_listener
@@ -124,6 +141,10 @@ class InputCapture:
         self._keyboard_listener = None
         self._mouse_listener = None
         self._held_keys.clear()
+        self._last_mouse_position = None
+        self._last_mouse_direction = None
+        self._pending_mouse_direction = None
+        self._pending_mouse_direction_count = 0
         if errors:
             raise RuntimeError("; ".join(errors))
 
@@ -199,19 +220,91 @@ class InputCapture:
             event_class=self._key_class(identifier),
         ))
 
+    @staticmethod
+    def _direction_bucket(dx: int, dy: int) -> int:
+        angle = (math.degrees(math.atan2(-dy, dx)) + 360.0) % 360.0
+        return math.floor(angle / 45.0 + 0.5) % 8
+
     def _on_mouse_move(self, x: int, y: int) -> None:
         now = time.monotonic()
+        event: CapturedInput | None = None
         with self._lock:
             if now - self._last_mouse_sample < self._mouse_interval:
                 return
+            if (
+                self._last_mouse_direction is not None
+                and now - self._last_mouse_sample >= self.mouse_gesture_hold
+            ):
+                self._last_mouse_direction = None
+                self._pending_mouse_direction = None
+                self._pending_mouse_direction_count = 0
             self._last_mouse_sample = now
-        self._emit(CapturedInput(
-            summary=f"Mouse moved · {x}, {y}",
+            position = (x, y)
+            previous = self._last_mouse_position
+            self._last_mouse_position = position
+            if previous is None:
+                return
+
+            dx = x - previous[0]
+            dy = y - previous[1]
+            if math.hypot(dx, dy) < self.minimum_mouse_distance:
+                if self._last_mouse_direction is not None:
+                    event = self._mouse_gesture_event("hold", self._last_mouse_direction)
+            else:
+                direction = self._direction_bucket(dx, dy)
+                if self._last_mouse_direction is None:
+                    self._last_mouse_direction = direction
+                    self._pending_mouse_direction = None
+                    self._pending_mouse_direction_count = 0
+                    event = self._mouse_gesture_event("onset", direction)
+                elif direction == self._last_mouse_direction:
+                    self._pending_mouse_direction = None
+                    self._pending_mouse_direction_count = 0
+                    event = self._mouse_gesture_event("hold", direction)
+                elif direction == self._pending_mouse_direction:
+                    self._pending_mouse_direction_count += 1
+                    if self._pending_mouse_direction_count >= self.direction_confirm_samples:
+                        self._last_mouse_direction = direction
+                        self._pending_mouse_direction = None
+                        self._pending_mouse_direction_count = 0
+                        event = self._mouse_gesture_event("onset", direction)
+                    else:
+                        event = self._mouse_gesture_event("hold", self._last_mouse_direction)
+                else:
+                    self._pending_mouse_direction = direction
+                    self._pending_mouse_direction_count = 1
+                    event = self._mouse_gesture_event("hold", self._last_mouse_direction)
+
+        if event is not None:
+            self._emit(event)
+
+    @classmethod
+    def _mouse_gesture_event(cls, action: str, direction: int) -> CapturedInput:
+        label = cls.directions[direction]
+        return CapturedInput(
+            summary=f"Mouse movement · {label}",
             source="mouse_move",
-            action="pulse",
+            action=action,
             identifier="mouse_move",
-            event_class="mousemove",
-        ))
+            event_class=f"mousemove_{label}",
+        )
+
+    def _on_mouse_scroll(self, x: int, y: int, dx: int, dy: int) -> None:
+        del x, y, dx
+        now = time.monotonic()
+        with self._lock:
+            if now - self._last_scroll_event < self._mouse_interval:
+                return
+            self._last_scroll_event = now
+        direction = "up" if dy > 0 else "down" if dy < 0 else ""
+        if direction:
+            self._emit(CapturedInput(
+                summary=f"Scroll {direction}",
+                source="scroll",
+                action="pulse",
+                identifier=f"scroll_{direction}",
+                event_class=f"scroll_{direction}",
+            ))
 
     def _on_mouse_click(
         self,
