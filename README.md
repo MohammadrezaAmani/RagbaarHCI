@@ -14,7 +14,7 @@ ragbaarhci/
   music_playback.py # ONNX LSTM worker and JUCE bridge wrapper
   ui.py             # PySide6 overlay and worker-thread integration
   assets/music/     # Pop909 ONNX model, piano-roll config, and compact seed bank
-  assets/audio/     # CC0 Kawai upright piano SoundFont
+  assets/audio/     # Upright piano and General MIDI SoundFonts with notices
 audio/
   CMakeLists.txt    # JUCE engine, Python bridge DLL, and audio demo
   include/          # independent audio engine interfaces
@@ -42,7 +42,9 @@ or click. Use **More** to show status, privacy details, and active triggers;
 **Less** returns to the compact view. Pop909 starts with a generated melody cue
 and accompaniment as soon as its model/audio are ready. It runs on an
 60 BPM sixteenth-note grid by default; adjust tempo live from 40–160 BPM with the
-overlay slider. New triggers guide the melody while the accompaniment continues. Mouse movement is sampled at
+overlay slider. Choose Upright Piano, Electric Piano, Pad, or Electric Guitar
+from the instrument menu. Accompaniment velocity is reduced by 10%. New triggers
+guide the melody while accompaniment continues. Mouse movement is sampled at
 80 ms, ignores under-18 px jitter, groups motion into eight directions, and only
 re-triggers after a confirmed turn. Scroll pulses trigger short notes. **Pause
 listening** stops capture, inference, and playback; collapsing the overlay does

@@ -15,7 +15,7 @@ namespace ragbaar::audio
 class AudioEngine final : private juce::AudioIODeviceCallback
 {
 public:
-    explicit AudioEngine(juce::File pianoSoundfont = {});
+    explicit AudioEngine(juce::File pianoSoundfont = {}, juce::File generalMidiSoundfont = {});
     ~AudioEngine() override;
 
     AudioEngine(const AudioEngine&) = delete;
@@ -32,6 +32,7 @@ public:
     bool pitchBend(int channel, int value) noexcept;
     bool allNotesOff(int channel = 0) noexcept;
     bool selectInstrument(int index) noexcept;
+    bool selectSoundFontPreset(int preset) noexcept;
     bool addInstrument(std::unique_ptr<Instrument> instrument);
 
     void setCurrentChannel(int channel) noexcept;

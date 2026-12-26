@@ -11,7 +11,8 @@ enum class CommandType : std::uint8_t
     noteOff,
     pitchBend,
     allNotesOff,
-    selectInstrument
+    selectInstrument,
+    selectSoundFontPreset
 };
 
 struct AudioCommand

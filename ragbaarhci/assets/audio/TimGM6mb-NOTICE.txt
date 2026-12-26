@@ -1,0 +1,11 @@
+TimGM6mb.sf2 General MIDI SoundFont
+
+Copyright 2004 Tim Brechbill; fixes by David Bolton (2010).
+
+This SoundFont is distributed under the GNU General Public License, version 2.
+The full license text is in TimGM6mb-GPL-2.0.txt.
+
+The copy bundled with RagbaarHCI comes from the pretty_midi package used by the
+RagbaarNet development environment. The upstream SoundFont contains the 128
+General MIDI melodic programs and includes the Electric Piano 1, Clean Guitar,
+and Warm Pad presets used by the desktop instrument selector.

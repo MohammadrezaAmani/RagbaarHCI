@@ -78,6 +78,7 @@ void Synthesizer::handleCommand(const AudioCommand& command) noexcept
             break;
 
         case CommandType::selectInstrument:
+        case CommandType::selectSoundFontPreset:
             break;
     }
 }

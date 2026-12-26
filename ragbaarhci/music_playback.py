@@ -125,7 +125,7 @@ class Pop909Generator:
 class JuceAudioBridge:
     """Thin ctypes wrapper around the JUCE AudioEngine C ABI DLL."""
 
-    def __init__(self, soundfont_path: Path) -> None:
+    def __init__(self, piano_soundfont_path: Path, general_midi_soundfont_path: Path) -> None:
         project_root = Path(__file__).resolve().parents[1]
         candidates = (
             project_root / "audio" / "build-msvc" / "Release" / "RagbaarAudioBridge.dll",
@@ -137,11 +137,12 @@ class JuceAudioBridge:
                 "The JUCE audio bridge is not built. Run the CMake configure and "
                 "Release build commands in audio/README.md."
             )
-        if not soundfont_path.is_file():
-            raise RuntimeError(f"Piano SoundFont is missing: {soundfont_path}")
+        for soundfont_path in (piano_soundfont_path, general_midi_soundfont_path):
+            if not soundfont_path.is_file():
+                raise RuntimeError(f"SoundFont is missing: {soundfont_path}")
 
         self._library = ctypes.CDLL(str(library_path))
-        self._library.ragbaar_audio_create.argtypes = [ctypes.c_char_p]
+        self._library.ragbaar_audio_create.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
         self._library.ragbaar_audio_create.restype = ctypes.c_void_p
         self._library.ragbaar_audio_last_error.restype = ctypes.c_char_p
         self._library.ragbaar_audio_destroy.argtypes = [ctypes.c_void_p]
@@ -155,9 +156,15 @@ class JuceAudioBridge:
         self._library.ragbaar_audio_select_instrument.argtypes = [
             ctypes.c_void_p, ctypes.c_int,
         ]
+        self._library.ragbaar_audio_select_soundfont_preset.argtypes = [
+            ctypes.c_void_p, ctypes.c_int,
+        ]
 
-        encoded_path = str(soundfont_path.resolve()).encode("utf-8")
-        self._handle = self._library.ragbaar_audio_create(encoded_path)
+        encoded_piano_path = str(piano_soundfont_path.resolve()).encode("utf-8")
+        encoded_general_midi_path = str(general_midi_soundfont_path.resolve()).encode("utf-8")
+        self._handle = self._library.ragbaar_audio_create(
+            encoded_piano_path, encoded_general_midi_path,
+        )
         if not self._handle:
             detail = self._library.ragbaar_audio_last_error()
             message = detail.decode("utf-8", errors="replace") if detail else "unknown error"
@@ -173,6 +180,12 @@ class JuceAudioBridge:
         if self._handle:
             self._library.ragbaar_audio_all_notes_off(self._handle)
 
+    def select_instrument(self, index: int) -> bool:
+        return bool(self._library.ragbaar_audio_select_instrument(self._handle, index))
+
+    def select_soundfont_preset(self, preset: int) -> bool:
+        return bool(self._library.ragbaar_audio_select_soundfont_preset(self._handle, preset))
+
     def close(self) -> None:
         if self._handle:
             self._library.ragbaar_audio_destroy(self._handle)
@@ -182,6 +195,13 @@ class JuceAudioBridge:
 class MusicPlayback:
     """Consume captured event summaries away from both the Qt and audio threads."""
 
+    instrument_options = (
+        ("Upright Piano", 0, None),
+        ("Electric Piano", 1, 4),
+        ("Pad", 1, 89),
+        ("Electric Guitar", 1, 27),
+    )
+    accompaniment_velocity = 0.45
     default_tempo_bpm = 60
     minimum_tempo_bpm = 40
     maximum_tempo_bpm = 160
@@ -197,7 +217,9 @@ class MusicPlayback:
         self._ready_event = threading.Event()
         self._submit_lock = threading.Lock()
         self._tempo_lock = threading.Lock()
+        self._instrument_lock = threading.Lock()
         self._tempo_bpm = self.default_tempo_bpm
+        self._instrument_selection = 0
         self._last_scroll_note = 0.0
         self._thread: threading.Thread | None = None
         self._status_callback = None
@@ -215,6 +237,18 @@ class MusicPlayback:
         tempo = max(self.minimum_tempo_bpm, min(self.maximum_tempo_bpm, int(bpm)))
         with self._tempo_lock:
             self._tempo_bpm = tempo
+
+    @property
+    def instrument_selection(self) -> int:
+        with self._instrument_lock:
+            return self._instrument_selection
+
+    def set_instrument(self, selection: int) -> None:
+        selection = int(selection)
+        if not 0 <= selection < len(self.instrument_options):
+            raise ValueError(f"Unsupported instrument selection: {selection}")
+        with self._instrument_lock:
+            self._instrument_selection = selection
 
     @classmethod
     def _clock_interval(cls, bpm: int) -> float:
@@ -295,13 +329,15 @@ class MusicPlayback:
     def _run(self) -> None:
         audio = None
         try:
-            self._report_status("Loading Pop909 piano and audio")
+            self._report_status("Loading Pop909 and instrument sounds")
             assets_dir = Path(__file__).resolve().parent / "assets" / "music"
-            soundfont_path = Path(__file__).resolve().parent / "assets" / "audio" / "FreePats-Upright-Piano-KW.sf2"
+            audio_assets = Path(__file__).resolve().parent / "assets" / "audio"
+            piano_soundfont = audio_assets / "FreePats-Upright-Piano-KW.sf2"
+            general_midi_soundfont = audio_assets / "TimGM6mb.sf2"
             generator = Pop909Generator(assets_dir)
-            audio = JuceAudioBridge(soundfont_path)
+            audio = JuceAudioBridge(piano_soundfont, general_midi_soundfont)
             self._ready_event.set()
-            self._report_status("Pop909 piano ready")
+            self._report_status("Pop909 instruments ready")
             self._play_events(generator, audio)
         except Exception as error:
             self._report_status(f"Sound unavailable · {error}")
@@ -318,6 +354,9 @@ class MusicPlayback:
         movement_deadline: float | None = None
         current_tempo = self.tempo_bpm
         tick_duration = self._clock_interval(current_tempo)
+        current_instrument = self.instrument_selection
+        if not self._apply_instrument(audio, current_instrument):
+            self._report_status("Instrument selection command queue is full")
 
         startup_frame = generator.next_frame(melody_top_n=1)
         for _ in range(3):
@@ -334,21 +373,33 @@ class MusicPlayback:
             if audio.note_on(1, int(startup_melody[0]), self._velocity_for("startup")):
                 scheduled_offs.append((startup_time + 2.0 * tick_duration, 1, int(startup_melody[0])))
             else:
-                self._report_status("Piano command queue is full")
+                self._report_status("Audio command queue is full")
 
         startup_accompaniment = (
             np.flatnonzero(startup_frame[Pop909Generator.accompaniment_slice])
             + Pop909Generator.pitch_low
         )
         for pitch in startup_accompaniment:
-            if not audio.note_on(10, int(pitch), 0.50):
-                self._report_status("Piano command queue is full")
+            if not audio.note_on(10, int(pitch), self.accompaniment_velocity):
+                self._report_status("Audio command queue is full")
         self._accompaniment_notes = {int(pitch) for pitch in startup_accompaniment}
         self._report_status(f"Music started · {current_tempo} BPM")
         next_tick = time.monotonic() + tick_duration
 
         while not self._stop_event.is_set():
             now = time.monotonic()
+            requested_instrument = self.instrument_selection
+            if requested_instrument != current_instrument:
+                previous_engine_index = self.instrument_options[current_instrument][1]
+                next_engine_index = self.instrument_options[requested_instrument][1]
+                if self._apply_instrument(audio, requested_instrument):
+                    current_instrument = requested_instrument
+                    if previous_engine_index != next_engine_index:
+                        for note in sorted(self._accompaniment_notes):
+                            audio.note_on(10, note, self.accompaniment_velocity)
+                else:
+                    self._report_status("Instrument selection command queue is full")
+
             requested_tempo = self.tempo_bpm
             if requested_tempo != current_tempo:
                 elapsed_fraction = 1.0 - min(1.0, max(0.0, next_tick - now) / tick_duration)
@@ -426,7 +477,7 @@ class MusicPlayback:
                 channel = 1
                 velocity = self._velocity_for(event.event_class)
                 if not audio.note_on(channel, note, velocity):
-                    self._report_status("Piano command queue is full")
+                    self._report_status("Audio command queue is full")
                     continue
 
                 started_at = time.monotonic()
@@ -444,7 +495,7 @@ class MusicPlayback:
             current_accompaniment = {int(note) for note in accompaniment_pitches}
             previous_accompaniment = getattr(self, "_accompaniment_notes", set())
             for note in sorted(current_accompaniment - previous_accompaniment):
-                audio.note_on(10, note, 0.50)
+                audio.note_on(10, note, self.accompaniment_velocity)
             for note in sorted(previous_accompaniment - current_accompaniment):
                 audio.note_off(10, note)
             self._accompaniment_notes = current_accompaniment
@@ -456,6 +507,13 @@ class MusicPlayback:
 
         audio.all_notes_off()
         self._accompaniment_notes = set()
+
+    @staticmethod
+    def _apply_instrument(audio: JuceAudioBridge, selection: int) -> bool:
+        _name, engine_index, preset = MusicPlayback.instrument_options[selection]
+        if not audio.select_instrument(engine_index):
+            return False
+        return preset is None or audio.select_soundfont_preset(preset)
 
     @staticmethod
     def _velocity_for(event_class: str) -> float:

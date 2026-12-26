@@ -7,6 +7,7 @@ from PySide6.QtCore import QEvent, QObject, QPoint, QThread, QTimer, Qt, Signal,
 from PySide6.QtGui import QCloseEvent, QMouseEvent
 from PySide6.QtWidgets import (
     QApplication,
+    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -39,6 +40,10 @@ class CaptureWorker(QObject):
     def set_tempo(self, bpm: int) -> None:
         self._music.set_tempo(bpm)
 
+    @Slot(int)
+    def set_instrument(self, selection: int) -> None:
+        self._music.set_instrument(selection)
+
     @Slot()
     def start_listening(self) -> None:
         try:
@@ -51,7 +56,7 @@ class CaptureWorker(QObject):
             return
 
         self._health_timer.start()
-        self.status_changed.emit("Listening · starting Pop909 piano", True)
+        self.status_changed.emit("Listening · starting Pop909 instruments", True)
         try:
             self._music.start(
                 lambda message: self.status_changed.emit(message, self._capture.running)
@@ -128,6 +133,7 @@ class RagbaarWindow(QWidget):
     stop_requested = Signal()
     shutdown_requested = Signal()
     tempo_requested = Signal(int)
+    instrument_requested = Signal(int)
 
     def __init__(self) -> None:
         super().__init__()
@@ -157,6 +163,7 @@ class RagbaarWindow(QWidget):
         self.start_requested.connect(self._worker.start_listening)
         self.stop_requested.connect(self._worker.stop_listening)
         self.tempo_requested.connect(self._worker.set_tempo)
+        self.instrument_requested.connect(self._worker.set_instrument)
         self.shutdown_requested.connect(self._worker.shutdown)
         self._worker.event_received.connect(self._show_event)
         self._active_triggers: dict[str, str] = {}
@@ -276,6 +283,15 @@ class RagbaarWindow(QWidget):
         self._more_button.setToolTip("Show status and active triggers")
         self._more_button.clicked.connect(self._toggle_details)
         footer.addWidget(self._more_button)
+        self._instrument_selector = QComboBox()
+        self._instrument_selector.setObjectName("instrumentSelector")
+        self._instrument_selector.setFixedWidth(132)
+        self._instrument_selector.setAccessibleName("Generated instrument")
+        self._instrument_selector.setToolTip("Choose the sound used for generated notes")
+        for name, _engine_index, _preset in MusicPlayback.instrument_options:
+            self._instrument_selector.addItem(name)
+        self._instrument_selector.currentIndexChanged.connect(self.instrument_requested)
+        footer.addWidget(self._instrument_selector)
         footer.addStretch(1)
         self._toggle_button = QPushButton("Start listening")
         self._toggle_button.setObjectName("toggleButton")
@@ -356,6 +372,15 @@ class RagbaarWindow(QWidget):
                 color: #b9c3d0; font-size: 10px; font-weight: 600; padding: 8px 10px;
             }
             QPushButton#moreButton:hover { background: rgba(255, 255, 255, 24); color: #e8edf5; }
+            QComboBox#instrumentSelector {
+                background: rgba(255, 255, 255, 12); border: 1px solid rgba(130, 150, 177, 35);
+                border-radius: 8px; color: #e8edf5; font-size: 10px; padding: 7px 8px;
+            }
+            QComboBox#instrumentSelector::drop-down { border: 0; width: 20px; }
+            QComboBox#instrumentSelector QAbstractItemView {
+                background: #202a38; color: #e8edf5; selection-background-color: #365846;
+                border: 1px solid rgba(130, 150, 177, 70);
+            }
             QPushButton#expandButton {
                 background: transparent; border: 0; color: #dce5ef;
                 font-size: 16px; font-weight: 700; min-width: 24px; min-height: 28px;

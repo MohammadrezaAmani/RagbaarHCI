@@ -20,6 +20,8 @@ class _FakeGenerator:
 class _FakeAudio:
     def __init__(self) -> None:
         self.note_ons: list[tuple[int, int, float]] = []
+        self.instrument_selections: list[int] = []
+        self.preset_selections: list[int] = []
         self.first_note = threading.Event()
 
     def note_on(self, channel: int, note: int, velocity: float) -> bool:
@@ -28,6 +30,14 @@ class _FakeAudio:
         return True
 
     def note_off(self, channel: int, note: int) -> bool:
+        return True
+
+    def select_instrument(self, index: int) -> bool:
+        self.instrument_selections.append(index)
+        return True
+
+    def select_soundfont_preset(self, preset: int) -> bool:
+        self.preset_selections.append(preset)
         return True
 
     def all_notes_off(self) -> None:
@@ -48,6 +58,7 @@ class MusicPlaybackTests(unittest.TestCase):
 
     def test_model_generated_music_starts_without_an_input_trigger(self) -> None:
         playback = MusicPlayback()
+        playback.set_instrument(2)
         audio = _FakeAudio()
         playback._stop_event.clear()
         thread = threading.Thread(target=playback._play_events, args=(_FakeGenerator(), audio))
@@ -60,7 +71,9 @@ class MusicPlaybackTests(unittest.TestCase):
 
         self.assertFalse(thread.is_alive())
         self.assertIn((1, 60, 0.62), audio.note_ons)
-        self.assertIn((10, 60, 0.50), audio.note_ons)
+        self.assertIn((10, 60, 0.45), audio.note_ons)
+        self.assertEqual(audio.instrument_selections, [1])
+        self.assertEqual(audio.preset_selections, [89])
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <utility>
 
 namespace ragbaar::audio
 {
@@ -25,8 +26,9 @@ int toSoundFontChannel(std::uint8_t channel) noexcept
 }
 }
 
-SoundFontPiano::SoundFontPiano(const juce::File& soundfontFile)
-    : soundfont_(tsf_load_filename(soundfontFile.getFullPathName().toRawUTF8()), &tsf_close)
+SoundFontPiano::SoundFontPiano(const juce::File& soundfontFile, juce::String name, int preset)
+    : soundfont_(tsf_load_filename(soundfontFile.getFullPathName().toRawUTF8()), &tsf_close),
+      name_(std::move(name))
 {
     if (!soundfont_)
         throw std::runtime_error("TinySoundFont could not load the piano SoundFont");
@@ -36,8 +38,8 @@ SoundFontPiano::SoundFontPiano(const juce::File& soundfontFile)
 
     for (int channel = 0; channel < 16; ++channel)
     {
-        if (!tsf_channel_set_presetnumber(soundfont_.get(), channel, 0, 0))
-            throw std::runtime_error("The piano SoundFont has no default piano preset");
+        if (!tsf_channel_set_presetnumber(soundfont_.get(), channel, 0, preset))
+            throw std::runtime_error("The SoundFont does not contain the requested preset");
         tsf_channel_set_volume(soundfont_.get(), channel, 1.0f);
     }
 }
@@ -46,7 +48,7 @@ SoundFontPiano::~SoundFontPiano() = default;
 
 juce::String SoundFontPiano::getName() const
 {
-    return "FreePats Upright Piano";
+    return name_;
 }
 
 void SoundFontPiano::prepare(double sampleRate, int maximumBlockSize)
@@ -83,6 +85,12 @@ void SoundFontPiano::handleCommand(const AudioCommand& command) noexcept
             break;
 
         case CommandType::selectInstrument:
+            break;
+
+        case CommandType::selectSoundFontPreset:
+            for (int midiChannel = 0; midiChannel < 16; ++midiChannel)
+                tsf_channel_set_presetnumber(soundfont_.get(), midiChannel, 0,
+                                             command.instrumentIndex);
             break;
     }
 }

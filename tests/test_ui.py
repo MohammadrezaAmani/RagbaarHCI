@@ -21,6 +21,11 @@ class RagbaarWindowTests(unittest.TestCase):
         self.app.processEvents()
         try:
             self.assertEqual(window._tempo_slider.value(), 60)
+            self.assertEqual(
+                [window._instrument_selector.itemText(index)
+                 for index in range(window._instrument_selector.count())],
+                ["Upright Piano", "Electric Piano", "Pad", "Electric Guitar"],
+            )
             self.assertEqual(window.height(), 190)
             self.assertFalse(window._details.isVisible())
             self.assertEqual(window._more_button.text(), "⌄ More")

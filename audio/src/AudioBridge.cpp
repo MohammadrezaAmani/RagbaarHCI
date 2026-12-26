@@ -17,24 +17,27 @@ thread_local std::string lastError;
 
 extern "C"
 {
-RAGBAAR_AUDIO_API void* ragbaar_audio_create(const char* soundfontPath) noexcept
+RAGBAAR_AUDIO_API void* ragbaar_audio_create(
+    const char* pianoSoundfontPath, const char* generalMidiSoundfontPath) noexcept
 {
     try
     {
-        if (soundfontPath == nullptr || soundfontPath[0] == '\0')
+        if (pianoSoundfontPath == nullptr || pianoSoundfontPath[0] == '\0'
+            || generalMidiSoundfontPath == nullptr || generalMidiSoundfontPath[0] == '\0')
         {
-            lastError = "A piano SoundFont path is required";
+            lastError = "Both piano and General MIDI SoundFont paths are required";
             return nullptr;
         }
 
-        auto file = juce::File(juce::String::fromUTF8(soundfontPath));
-        if (!file.existsAsFile())
+        auto pianoFile = juce::File(juce::String::fromUTF8(pianoSoundfontPath));
+        auto generalMidiFile = juce::File(juce::String::fromUTF8(generalMidiSoundfontPath));
+        if (!pianoFile.existsAsFile() || !generalMidiFile.existsAsFile())
         {
-            lastError = "The piano SoundFont file does not exist: " + file.getFullPathName().toStdString();
+            lastError = "A required SoundFont file does not exist";
             return nullptr;
         }
 
-        auto engine = std::make_unique<ragbaar::audio::AudioEngine>(file);
+        auto engine = std::make_unique<ragbaar::audio::AudioEngine>(pianoFile, generalMidiFile);
         const auto error = engine->initialise();
         if (error.isNotEmpty())
         {
@@ -98,5 +101,13 @@ RAGBAAR_AUDIO_API int ragbaar_audio_select_instrument(void* handle, int index) n
         return 0;
 
     return static_cast<ragbaar::audio::AudioEngine*>(handle)->selectInstrument(index) ? 1 : 0;
+}
+
+RAGBAAR_AUDIO_API int ragbaar_audio_select_soundfont_preset(void* handle, int preset) noexcept
+{
+    if (handle == nullptr)
+        return 0;
+
+    return static_cast<ragbaar::audio::AudioEngine*>(handle)->selectSoundFontPreset(preset) ? 1 : 0;
 }
 }

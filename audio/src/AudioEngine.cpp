@@ -10,10 +10,13 @@
 namespace ragbaar::audio
 {
 
-AudioEngine::AudioEngine(juce::File pianoSoundfont)
+AudioEngine::AudioEngine(juce::File pianoSoundfont, juce::File generalMidiSoundfont)
 {
     if (pianoSoundfont.getFullPathName().isNotEmpty())
         instruments_.addInstrument(std::make_unique<SoundFontPiano>(pianoSoundfont));
+    if (generalMidiSoundfont.getFullPathName().isNotEmpty())
+        instruments_.addInstrument(std::make_unique<SoundFontPiano>(
+            generalMidiSoundfont, "TimGM General MIDI"));
 
     instruments_.addInstrument(std::make_unique<Synthesizer>("Soft Sine", 0.0f));
     instruments_.addInstrument(std::make_unique<Synthesizer>("Warm Sine", 0.18f));
@@ -104,6 +107,17 @@ bool AudioEngine::selectInstrument(int index) noexcept
     AudioCommand command;
     command.type = CommandType::selectInstrument;
     command.instrumentIndex = index;
+    return enqueue(command);
+}
+
+bool AudioEngine::selectSoundFontPreset(int preset) noexcept
+{
+    if (preset < 0 || preset > 127)
+        return false;
+
+    AudioCommand command;
+    command.type = CommandType::selectSoundFontPreset;
+    command.instrumentIndex = preset;
     return enqueue(command);
 }
 
