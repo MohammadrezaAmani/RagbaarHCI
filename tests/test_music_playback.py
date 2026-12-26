@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import threading
+import time
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
-from ragbaarhci.music_playback import MusicPlayback
+from ragbaarhci.music_playback import MusicPlayback, _MusicInput
 
 
 class _FakeGenerator:
@@ -22,14 +24,22 @@ class _FakeAudio:
         self.note_ons: list[tuple[int, int, float]] = []
         self.instrument_selections: list[int] = []
         self.preset_selections: list[int] = []
+        self.note_offs: list[tuple[int, int]] = []
         self.first_note = threading.Event()
+        self.held_note_on = threading.Event()
+        self.held_note_off = threading.Event()
 
     def note_on(self, channel: int, note: int, velocity: float) -> bool:
         self.note_ons.append((channel, note, velocity))
         self.first_note.set()
+        if channel == 1 and note == 64:
+            self.held_note_on.set()
         return True
 
     def note_off(self, channel: int, note: int) -> bool:
+        self.note_offs.append((channel, note))
+        if channel == 1 and note == 64:
+            self.held_note_off.set()
         return True
 
     def select_instrument(self, index: int) -> bool:
@@ -42,6 +52,20 @@ class _FakeAudio:
 
     def all_notes_off(self) -> None:
         pass
+
+
+class _HeldNoteGenerator:
+    def __init__(self) -> None:
+        self._frame_count = 0
+
+    def next_frame(self, melody_top_n: int) -> np.ndarray:
+        frame = np.zeros(176, dtype=np.float32)
+        if melody_top_n:
+            pitch = 60 if self._frame_count == 0 else 64
+            frame[pitch - 21] = 1.0
+        frame[88 + 60 - 21] = 1.0
+        self._frame_count += 1
+        return frame
 
 
 class MusicPlaybackTests(unittest.TestCase):
@@ -59,6 +83,80 @@ class MusicPlaybackTests(unittest.TestCase):
         self.assertEqual(playback.tempo_bpm, playback.maximum_tempo_bpm)
         playback.set_tempo(999)
         self.assertEqual(playback.tempo_bpm, playback.maximum_tempo_bpm)
+
+    def test_held_key_note_only_ends_on_release(self) -> None:
+        playback = MusicPlayback()
+        audio = _FakeAudio()
+        playback._stop_event.clear()
+        playback._events.put_nowait(
+            _MusicInput("keyboard", "onset", "VK_41", "typing_letter")
+        )
+        thread = threading.Thread(
+            target=playback._play_events,
+            args=(_HeldNoteGenerator(), audio),
+        )
+        thread.start()
+        try:
+            with patch.object(MusicPlayback, "maximum_key_note_duration", 0.02, create=True):
+                self.assertTrue(audio.held_note_on.wait(1.0))
+                time.sleep(0.08)
+                self.assertNotIn((1, 64), audio.note_offs)
+                playback._events.put_nowait(
+                    _MusicInput("keyboard", "release", "VK_41", "typing_letter")
+                )
+                time.sleep(0.10)
+                self.assertNotIn((1, 64), audio.note_offs)
+                self.assertTrue(audio.held_note_off.wait(0.6))
+        finally:
+            playback._stop_event.set()
+            thread.join(1.0)
+        self.assertFalse(thread.is_alive())
+
+    def test_press_and_release_in_one_tick_do_not_leave_a_stuck_note(self) -> None:
+        playback = MusicPlayback()
+        audio = _FakeAudio()
+        playback._stop_event.clear()
+        playback._events.put_nowait(
+            _MusicInput("keyboard", "onset", "VK_41", "typing_letter")
+        )
+        playback._events.put_nowait(
+            _MusicInput("keyboard", "release", "VK_41", "typing_letter")
+        )
+        thread = threading.Thread(
+            target=playback._play_events,
+            args=(_HeldNoteGenerator(), audio),
+        )
+        thread.start()
+        try:
+            self.assertTrue(audio.held_note_off.wait(1.0))
+        finally:
+            playback._stop_event.set()
+            thread.join(1.0)
+        self.assertFalse(thread.is_alive())
+        self.assertIn((1, 64), audio.note_offs)
+
+    def test_scroll_holds_note_until_scroll_activity_times_out(self) -> None:
+        playback = MusicPlayback()
+        audio = _FakeAudio()
+        playback._stop_event.clear()
+        pulse = _MusicInput("scroll", "pulse", "scroll_up", "scroll_up")
+        playback._events.put_nowait(pulse)
+        thread = threading.Thread(
+            target=playback._play_events,
+            args=(_HeldNoteGenerator(), audio),
+        )
+        thread.start()
+        try:
+            self.assertTrue(audio.held_note_on.wait(1.0))
+            time.sleep(0.10)
+            playback._events.put_nowait(pulse)
+            time.sleep(0.35)
+            self.assertNotIn((1, 64), audio.note_offs)
+            self.assertTrue(audio.held_note_off.wait(0.8))
+        finally:
+            playback._stop_event.set()
+            thread.join(1.0)
+        self.assertFalse(thread.is_alive())
 
     def test_model_generated_music_starts_without_an_input_trigger(self) -> None:
         playback = MusicPlayback()

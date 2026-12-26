@@ -224,9 +224,8 @@ class MusicPlayback:
     maximum_tempo_bpm = 120
     clock_subdivision = 4
     mouse_gesture_hold = 0.35
-    scroll_note_duration = 0.25
-    minimum_key_note_duration = 0.10
-    maximum_key_note_duration = 4.0
+    scroll_hold_timeout = 0.35
+    note_release_tail = 0.35
 
     def __init__(self) -> None:
         self._events: queue.Queue[_MusicInput] = queue.Queue(maxsize=256)
@@ -365,8 +364,9 @@ class MusicPlayback:
                 audio.close()
 
     def _play_events(self, generator: Pop909Generator, audio: JuceAudioBridge) -> None:
-        active_notes: dict[str, tuple[int, int, float]] = {}
-        scheduled_offs: list[tuple[float, int, int]] = []
+        active_notes: dict[str, tuple[int, int]] = {}
+        scheduled_offs: list[tuple[float, int, int, str | None]] = []
+        scroll_deadlines: dict[str, float] = {}
         pending_events: list[_MusicInput] = []
         movement_deadline: float | None = None
         current_tempo = self.tempo_bpm
@@ -388,7 +388,12 @@ class MusicPlayback:
         )
         if startup_melody.size:
             if audio.note_on(1, int(startup_melody[0]), self._velocity_for("startup")):
-                scheduled_offs.append((startup_time + 2.0 * tick_duration, 1, int(startup_melody[0])))
+                scheduled_offs.append((
+                    startup_time + 2.0 * tick_duration,
+                    1,
+                    int(startup_melody[0]),
+                    None,
+                ))
             else:
                 self._report_status("Audio command queue is full")
 
@@ -426,47 +431,85 @@ class MusicPlayback:
 
             timeout = min(0.02, max(0.0, next_tick - now))
             try:
-                pending_events.append(self._events.get(timeout=timeout))
+                event = self._events.get(timeout=timeout)
+                if event.action == "release":
+                    active = active_notes.pop(event.identifier, None)
+                    if active is not None:
+                        scheduled_offs.append((
+                            time.monotonic() + self.note_release_tail,
+                            active[1],
+                            active[0],
+                            event.identifier,
+                        ))
+                    if event.identifier == "mouse_move":
+                        movement_deadline = None
+                elif event.action == "pulse" and event.source == "scroll":
+                    if event.identifier in active_notes:
+                        scroll_deadlines[event.identifier] = (
+                            time.monotonic() + self.scroll_hold_timeout
+                        )
+                pending_events.append(event)
             except queue.Empty:
                 pass
 
             now = time.monotonic()
-            remaining_offs: list[tuple[float, int, int]] = []
-            for due_at, channel, note in scheduled_offs:
+            remaining_offs: list[tuple[float, int, int, str | None]] = []
+            for due_at, channel, note, _identifier in scheduled_offs:
                 if due_at <= now:
                     audio.note_off(channel, note)
                 else:
-                    remaining_offs.append((due_at, channel, note))
+                    remaining_offs.append((due_at, channel, note, _identifier))
             scheduled_offs = remaining_offs
 
             if movement_deadline is not None and movement_deadline <= now:
                 movement = active_notes.pop("mouse_move", None)
                 if movement is not None:
-                    audio.note_off(movement[1], movement[0])
+                    scheduled_offs.append((
+                        now + self.note_release_tail,
+                        movement[1],
+                        movement[0],
+                        "mouse_move",
+                    ))
                 movement_deadline = None
 
-            expired_keys = [
+            expired_scrolls = [
                 identifier
-                for identifier, (_, _, started_at) in active_notes.items()
-                if identifier != "mouse_move"
-                and now - started_at >= self.maximum_key_note_duration
+                for identifier, deadline in scroll_deadlines.items()
+                if deadline <= now
             ]
-            for identifier in expired_keys:
-                note, channel, _ = active_notes.pop(identifier)
-                audio.note_off(channel, note)
+            for identifier in expired_scrolls:
+                active = active_notes.pop(identifier, None)
+                scroll_deadlines.pop(identifier, None)
+                if active is not None:
+                    scheduled_offs.append((
+                        now + self.note_release_tail,
+                        active[1],
+                        active[0],
+                        identifier,
+                    ))
 
             if now < next_tick:
                 continue
 
             tick_events, pending_events = pending_events, []
-            new_triggers: list[_MusicInput] = []
-            scroll_triggers: list[_MusicInput] = []
+            triggers: list[_MusicInput] = []
+            released_triggers: list[bool] = []
+            latest_trigger_by_identifier: dict[str, int] = {}
+            pending_scroll_ids: set[str] = set()
             for event in tick_events:
                 if event.action == "release":
                     active = active_notes.pop(event.identifier, None)
                     if active is not None:
-                        note, channel, _ = active
-                        audio.note_off(channel, note)
+                        scheduled_offs.append((
+                            now + self.note_release_tail,
+                            active[1],
+                            active[0],
+                            event.identifier,
+                        ))
+                    scroll_deadlines.pop(event.identifier, None)
+                    trigger_index = latest_trigger_by_identifier.get(event.identifier)
+                    if trigger_index is not None:
+                        released_triggers[trigger_index] = True
                     if event.identifier == "mouse_move":
                         movement_deadline = None
                     continue
@@ -476,22 +519,56 @@ class MusicPlayback:
                         movement_deadline = now + self.mouse_gesture_hold
                     continue
 
-                if event.action == "pulse":
-                    scroll_triggers.append(event)
-                elif event.action == "onset":
-                    new_triggers.append(event)
+                if event.action == "pulse" and event.source == "scroll":
+                    if event.identifier in active_notes:
+                        scroll_deadlines[event.identifier] = now + self.scroll_hold_timeout
+                    elif event.identifier not in pending_scroll_ids:
+                        for active_scroll_id in tuple(scroll_deadlines):
+                            if active_scroll_id != event.identifier:
+                                active_scroll = active_notes.pop(active_scroll_id, None)
+                                scroll_deadlines.pop(active_scroll_id, None)
+                                if active_scroll is not None:
+                                    scheduled_offs.append((
+                                        now + self.note_release_tail,
+                                        active_scroll[1],
+                                        active_scroll[0],
+                                        active_scroll_id,
+                                    ))
+                        pending_scroll_ids.add(event.identifier)
+                        latest_trigger_by_identifier[event.identifier] = len(triggers)
+                        triggers.append(event)
+                        released_triggers.append(False)
+                    continue
 
-            triggers = new_triggers + scroll_triggers
+                if event.action == "onset":
+                    latest_trigger_by_identifier[event.identifier] = len(triggers)
+                    triggers.append(event)
+                    released_triggers.append(False)
+
             frame = generator.next_frame(melody_top_n=len(triggers))
             melody_pitches = np.flatnonzero(frame[Pop909Generator.melody_slice]) + Pop909Generator.pitch_low
 
-            for event, pitch in zip(triggers, melody_pitches):
+            for trigger_index, (event, pitch) in enumerate(zip(triggers, melody_pitches)):
                 note = int(pitch)
                 previous = active_notes.pop(event.identifier, None)
                 if previous is not None:
-                    audio.note_off(previous[1], previous[0])
+                    scheduled_offs.append((
+                        time.monotonic() + self.note_release_tail,
+                        previous[1],
+                        previous[0],
+                        event.identifier,
+                    ))
 
                 channel = 1
+                scheduled_offs = [
+                    pending_off
+                    for pending_off in scheduled_offs
+                    if not (
+                        pending_off[3] == event.identifier
+                        and pending_off[1] == channel
+                        and pending_off[2] == note
+                    )
+                ]
                 velocity = self._velocity_for(event.event_class)
                 if not audio.note_on(channel, note, velocity):
                     self._report_status("Audio command queue is full")
@@ -499,9 +576,17 @@ class MusicPlayback:
 
                 started_at = time.monotonic()
                 if event.source == "scroll":
-                    scheduled_offs.append((started_at + self.scroll_note_duration, channel, note))
+                    active_notes[event.identifier] = (note, channel)
+                    scroll_deadlines[event.identifier] = started_at + self.scroll_hold_timeout
+                elif released_triggers[trigger_index]:
+                    scheduled_offs.append((
+                        started_at + self.note_release_tail,
+                        channel,
+                        note,
+                        event.identifier,
+                    ))
                 else:
-                    active_notes[event.identifier] = (note, channel, started_at)
+                    active_notes[event.identifier] = (note, channel)
                     if event.source == "mouse_move":
                         movement_deadline = started_at + self.mouse_gesture_hold
 
