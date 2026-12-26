@@ -43,8 +43,8 @@ or click. Use **More** to show status, privacy details, and active triggers;
 and accompaniment as soon as its model/audio are ready. It runs on a
 60 BPM sixteenth-note grid by default; adjust tempo live from 50–120 BPM with the
 overlay slider. Set the app-wide playback volume independently with the
-volume slider (0–100%, default 100%). Choose Upright Piano, Electric Piano, Pad,
-or Electric Guitar from the instrument menu. Melody velocity is boosted while
+volume slider (0–100%, default 100%). Choose Upright Piano, Electric Piano,
+Sweep Pad, or Electric Guitar from the instrument menu. Melody velocity is boosted while
 accompaniment remains softer. New triggers guide the melody while accompaniment
 continues. Mouse movement is sampled at
 80 ms, ignores under-18 px jitter, groups motion into eight directions, and only

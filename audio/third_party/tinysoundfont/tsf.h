@@ -1595,8 +1595,24 @@ TSFDEF int tsf_note_on(tsf* f, int preset_index, int key, float vel)
 					}
 				}
 				if (!voice)
-					continue;
-				tsf_voice_kill(voice);
+				{
+					// Long-release patches can fill the entire preallocated pool with held voices.
+					// If no release-stage voice can be stolen, reclaim the oldest note group.
+					for (v = f->voices; v != vEnd; v++)
+						if (v->playingPreset != -1 && (!voice || v->playIndex < voice->playIndex))
+							voice = v;
+					if (!voice)
+						continue;
+
+					unsigned int oldestPlayIndex = voice->playIndex;
+					for (v = f->voices; v != vEnd; v++)
+						if (v->playingPreset != -1 && v->playIndex == oldestPlayIndex)
+							tsf_voice_kill(v);
+				}
+				else
+				{
+					tsf_voice_kill(voice);
+				}
 			}
 			else
 			{

@@ -5,7 +5,7 @@ This contains the C++ audio engine, a small JUCE test application, and
 engine remains independent of the UI, Python input listeners, Tone.js, LoopMIDI,
 and FL Studio. The desktop app loads the bundled CC0 Kawai upright piano and
 TimGM6mb General MIDI SoundFonts; TinySoundFont renders them inside the JUCE audio
-callback. The overlay can select upright piano, electric piano, warm pad, and clean
+callback. The overlay can select upright piano, electric piano, Sweep Pad, and clean
 electric guitar presets.
 
 ## Build requirements
@@ -46,7 +46,9 @@ input. Audio is sent to the Windows audio device selected by JUCE.
 - `SoundFontPiano` loads a SoundFont before audio starts and uses TinySoundFont
   with preallocated voices and render scratch. The Python app registers both the
   FreePats upright piano and TimGM6mb GM sound bank. SoundFont note and preset
-  commands run on the audio thread without locks.
+  commands run on the audio thread without locks. Its fixed 128-voice pool prefers
+  stealing released voices and then reclaims the oldest held note group so long-pad
+  releases cannot prevent new notes from being admitted.
 - The output stage applies a 25 Hz high-pass filter to remove low-frequency
   rumble/DC, a short 38% room reverb at 10% wet level, and a -1 dBFS JUCE
   limiter with a 60 ms release to prevent overs and harsh clipping. Reverb is

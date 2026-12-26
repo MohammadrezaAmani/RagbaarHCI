@@ -40,7 +40,7 @@ class RagbaarWindowTests(unittest.TestCase):
             self.assertEqual(
                 [window._instrument_selector.itemText(index)
                  for index in range(window._instrument_selector.count())],
-                ["Upright Piano", "Electric Piano", "Pad", "Electric Guitar"],
+                ["Upright Piano", "Electric Piano", "Sweep Pad", "Electric Guitar"],
             )
             self.assertEqual(window.height(), 250)
             self.assertFalse(window._details.isVisible())

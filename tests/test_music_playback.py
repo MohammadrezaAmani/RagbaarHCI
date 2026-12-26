@@ -201,13 +201,13 @@ class MusicPlaybackTests(unittest.TestCase):
         self.assertIn((1, 60, 0.744), audio.note_ons)
         self.assertIn((10, 60, 0.30), audio.note_ons)
         self.assertEqual(audio.instrument_selections, [1])
-        self.assertEqual(audio.preset_selections, [89])
+        self.assertEqual(audio.preset_selections, [95])
         self.assertEqual(
             MusicPlayback.instrument_options,
             (
                 ("Upright Piano", 0, None),
                 ("Electric Piano", 1, 4),
-                ("Pad", 1, 89),
+                ("Sweep Pad", 1, 95),
                 ("Electric Guitar", 1, 27),
             ),
         )

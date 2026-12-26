@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 project(RagbaarAudio VERSION 0.1.0 LANGUAGES CXX)
 
+include(CTest)
 include(FetchContent)
 
 set(JUCE_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -60,3 +61,14 @@ add_custom_command(TARGET ragbaar_audio_demo POST_BUILD
         "${CMAKE_CURRENT_SOURCE_DIR}/../ragbaarhci/assets/audio/FreePats-Upright-Piano-KW.sf2"
         "$<TARGET_FILE_DIR:ragbaar_audio_demo>/FreePats-Upright-Piano-KW.sf2"
 )
+
+if(BUILD_TESTING)
+    add_executable(ragbaar_tsf_voice_test engine-tests/TinySoundFontVoiceStealing.cpp)
+    target_include_directories(ragbaar_tsf_voice_test PRIVATE third_party/tinysoundfont)
+    target_compile_features(ragbaar_tsf_voice_test PRIVATE cxx_std_17)
+    add_test(
+        NAME ragbaar_tsf_voice_stealing
+        COMMAND ragbaar_tsf_voice_test
+            "${CMAKE_CURRENT_SOURCE_DIR}/../ragbaarhci/assets/audio/TimGM6mb.sf2"
+    )
+endif()
