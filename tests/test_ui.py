@@ -60,14 +60,18 @@ class RagbaarWindowTests(unittest.TestCase):
                 or window._controls.geometry().top() >= window._orb.geometry().bottom()
             )
             self.assertEqual(window._volume_slider.orientation(), Qt.Orientation.Vertical)
-            self.assertEqual(window._volume_capsule.size().width(), 56)
+            self.assertEqual(window._volume_capsule.size().width(), 50)
             self.assertEqual(window._volume_capsule.size().height(), 132)
             self.assertEqual(window._toggle_button.toolTip(), "Start listening")
             self.assertEqual(window._volume_value.text(), "100%")
+            self.assertFalse(window._volume_value.isVisible())
+            window._show_volume_value()
+            self.assertTrue(window._volume_value.isVisible())
 
             window._volume_slider.setValue(42)
             self.app.processEvents()
             self.assertEqual(window._volume_value.text(), "42%")
+            window._volume_value.hide()
             deadline = time.monotonic() + 1.0
             while window._worker._music.volume_percent != 42 and time.monotonic() < deadline:
                 self.app.processEvents()
@@ -80,6 +84,8 @@ class RagbaarWindowTests(unittest.TestCase):
         window = self.make_window()
         try:
             window._edge = "top"
+            screen = QApplication.primaryScreen().availableGeometry()
+            window.move(screen.right() - 49, screen.top())
             window._layout_for_edge()
             window._expanded = False
             orb_position = window._orb.mapToGlobal(window._orb.rect().topLeft())
@@ -91,10 +97,10 @@ class RagbaarWindowTests(unittest.TestCase):
             self.assertEqual(window._orb.mapToGlobal(window._orb.rect().topLeft()), orb_position)
             self.assertEqual(window._root.direction(), QBoxLayout.Direction.LeftToRight)
             self.wait_for_animation(window)
-            self.assertTrue(
-                window._controls.geometry().right() <= window._orb.geometry().left()
-                or window._controls.geometry().left() >= window._orb.geometry().right()
-            )
+            self.assertLess(window._controls.geometry().right(), window._orb.geometry().left())
+            self.assertGreaterEqual(window.frameGeometry().left(), screen.left())
+            self.assertLessEqual(window.frameGeometry().right(), screen.right())
+            self.assertEqual(window._volume_capsule.height(), window._orb.height())
 
             window._toggle_settings()
             self.app.processEvents()
@@ -113,6 +119,18 @@ class RagbaarWindowTests(unittest.TestCase):
             self.assertFalse(window._controls.isVisible())
             self.assertFalse(window._settings.isVisible())
             self.assertEqual(window.size().width(), 50)
+            self.assertEqual(window._orb.mapToGlobal(window._orb.rect().topLeft()), orb_position)
+
+            window._edge = "bottom"
+            window.move(screen.right() - 49, screen.bottom() - 49)
+            window._layout_for_edge()
+            orb_position = window._orb.mapToGlobal(window._orb.rect().topLeft())
+            window._expand()
+            self.wait_for_animation(window)
+            self.assertEqual(window._volume_capsule.height(), window._orb.height())
+            self.assertLess(window._controls.geometry().right(), window._orb.geometry().left())
+            self.assertGreaterEqual(window.frameGeometry().left(), screen.left())
+            self.assertLessEqual(window.frameGeometry().right(), screen.right())
             self.assertEqual(window._orb.mapToGlobal(window._orb.rect().topLeft()), orb_position)
         finally:
             self.close_window(window)

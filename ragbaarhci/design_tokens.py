@@ -72,8 +72,11 @@ def stylesheet() -> str:
             min-width: 56px;
         }}
         QLabel#volumeValue {{
+            background: rgba(14, 19, 27, 242);
+            border: 1px solid rgba(185, 206, 230, 112);
+            border-radius: 7px;
             color: {color['text_primary']};
-            font-size: 10px;
+            font-size: 9px;
             font-weight: 700;
             min-width: 38px;
         }}

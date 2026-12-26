@@ -179,7 +179,7 @@ class _LogoOrb(QPushButton):
 
 
 class _SettingsWindow(QDialog):
-    def __init__(self, parent: RagbaarWindow) -> None:
+    def __init__(self, parent: RagbaarWindow, close_icon: QPixmap) -> None:
         super().__init__(parent, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint)
         self.setWindowTitle("Ragbaar settings")
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
@@ -201,8 +201,10 @@ class _SettingsWindow(QDialog):
         title.setObjectName("brand")
         header.addWidget(title)
         header.addStretch(1)
-        dismiss = QPushButton("×")
+        dismiss = QPushButton()
         dismiss.setObjectName("windowControl")
+        dismiss.setIcon(QIcon(close_icon))
+        dismiss.setIconSize(QSize(16, 16))
         dismiss.setFixedSize(30, 30)
         dismiss.setAccessibleName("Close settings")
         dismiss.clicked.connect(self.hide)
@@ -295,6 +297,11 @@ class RagbaarWindow(QWidget):
         self._brand_pixmap = self._load_asset_pixmap(
             icons_dir / "RagbaarLogo White.png", 256,
         )
+        icon_set = icons_dir / "set"
+        self._dock_icons = {
+            name: self._load_tinted_pixmap(icon_set / f"{name}.png")
+            for name in ("close", "pause", "play", "settings", "volume")
+        }
         self._active_triggers: dict[str, str] = {}
         self._trigger_expirations: dict[str, float] = {}
         self._leave_timer = QTimer(self)
@@ -335,6 +342,20 @@ class RagbaarWindow(QWidget):
             ))
         return QPixmap.fromImage(reader.read())
 
+    @classmethod
+    def _load_tinted_pixmap(cls, path: Path) -> QPixmap:
+        source = cls._load_asset_pixmap(path, 128)
+        if source.isNull():
+            return source
+        tinted = QPixmap(source.size())
+        tinted.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(tinted)
+        painter.drawPixmap(0, 0, source)
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+        painter.fillRect(tinted.rect(), QColor(255, 255, 255, 255))
+        painter.end()
+        return tinted
+
     def _build_ui(self) -> None:
         self.setStyleSheet(stylesheet())
         self._root = QBoxLayout(QBoxLayout.Direction.LeftToRight, self)
@@ -346,17 +367,22 @@ class RagbaarWindow(QWidget):
         self._controls = QWidget(self)
         self._controls.setObjectName("dockControls")
         self._controls_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight, self._controls)
-        self._controls_layout.setContentsMargins(9, 9, 9, 9)
+        self._controls_layout.setContentsMargins(0, 0, 0, 0)
         self._controls_layout.setSpacing(8)
 
         self._volume_capsule = QFrame(self._controls)
         self._volume_capsule.setObjectName("volumeCapsule")
         self._volume_layout = QHBoxLayout(self._volume_capsule)
-        self._volume_layout.setContentsMargins(9, 7, 9, 7)
+        self._volume_layout.setContentsMargins(6, 6, 6, 6)
         self._volume_layout.setSpacing(7)
-        self._volume_icon = QLabel("◖")
+        self._volume_icon = QLabel()
         self._volume_icon.setObjectName("volumeIcon")
         self._volume_icon.setAccessibleName("Playback volume")
+        self._volume_icon.setFixedSize(18, 18)
+        self._volume_icon.setPixmap(self._dock_icons["volume"].scaled(
+            18, 18, Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        ))
         self._volume_slider = QSlider(Qt.Orientation.Horizontal)
         self._volume_slider.setRange(0, 100)
         self._volume_slider.setValue(100)
@@ -364,20 +390,31 @@ class RagbaarWindow(QWidget):
         self._volume_slider.setPageStep(5)
         self._volume_slider.setAccessibleName("RagbaarHCI output volume")
         self._volume_slider.setToolTip("Adjust Ragbaar playback volume")
+        self._volume_slider.setMouseTracking(True)
+        self._volume_slider.installEventFilter(self)
+        self._volume_slider.sliderPressed.connect(self._show_volume_value)
+        self._volume_slider.sliderReleased.connect(self._hide_volume_value_later)
         self._volume_slider.valueChanged.connect(self._update_volume_label)
         self._volume_slider.valueChanged.connect(self.volume_requested)
-        self._volume_value = QLabel("100%")
+        self._volume_value = QLabel("100%", self._volume_slider)
         self._volume_value.setObjectName("volumeValue")
         self._volume_value.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._volume_value.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self._volume_value.hide()
+        self._volume_hide_timer = QTimer(self)
+        self._volume_hide_timer.setSingleShot(True)
+        self._volume_hide_timer.setInterval(600)
+        self._volume_hide_timer.timeout.connect(self._volume_value.hide)
         self._volume_layout.addWidget(self._volume_icon)
         self._volume_layout.addWidget(self._volume_slider, 1)
-        self._volume_layout.addWidget(self._volume_value)
 
-        self._toggle_button = self._make_icon_button("▶", "Start listening")
+        self._toggle_button = self._make_icon_button(self._dock_icons["play"], "Start listening")
         self._toggle_button.clicked.connect(self._toggle_listening)
-        self._settings_button = self._make_icon_button("⚙", "Open tempo, instrument and status settings")
+        self._settings_button = self._make_icon_button(
+            self._dock_icons["settings"], "Open tempo, instrument and status settings",
+        )
         self._settings_button.clicked.connect(self._toggle_settings)
-        self._close_button = self._make_icon_button("×", "Close Ragbaar")
+        self._close_button = self._make_icon_button(self._dock_icons["close"], "Close Ragbaar")
         self._close_button.clicked.connect(self.close)
         self._controls_layout.addWidget(self._volume_capsule)
         self._controls_layout.addWidget(self._toggle_button)
@@ -409,13 +446,15 @@ class RagbaarWindow(QWidget):
         self._snap_animation = QPropertyAnimation(self, b"pos", self)
         self._snap_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
 
-        self._settings = _SettingsWindow(self)
+        self._settings = _SettingsWindow(self, self._dock_icons["close"])
         self._settings.installEventFilter(self)
         self._drag_targets = (self._orb,)
 
     @staticmethod
-    def _make_icon_button(text: str, tooltip: str) -> QPushButton:
-        button = QPushButton(text)
+    def _make_icon_button(icon_pixmap: QPixmap, tooltip: str) -> QPushButton:
+        button = QPushButton()
+        button.setIcon(QIcon(icon_pixmap))
+        button.setIconSize(QSize(23, 23))
         button.setObjectName("dockButton")
         button.setFixedSize(50, 50)
         button.setToolTip(tooltip)
@@ -438,7 +477,7 @@ class RagbaarWindow(QWidget):
         if vertical_controls:
             self._controls_layout.setDirection(QBoxLayout.Direction.TopToBottom)
             self._volume_layout.setDirection(QBoxLayout.Direction.TopToBottom)
-            self._volume_capsule.setFixedSize(56, 132)
+            self._volume_capsule.setFixedSize(50, 132)
             self._volume_slider.setOrientation(Qt.Orientation.Vertical)
             self._volume_slider.setFixedHeight(70)
         else:
@@ -457,7 +496,10 @@ class RagbaarWindow(QWidget):
         screen = self._available_geometry()
         anchor = self._orb.mapToGlobal(QPoint(0, 0))
         if vertical_controls:
-            before = anchor.y() - screen.top() > screen.bottom() - anchor.y()
+            extent = self._controls.sizeHint().height() + self.CONTROL_GAP
+            above = anchor.y() - screen.top()
+            below = screen.bottom() - (anchor.y() + self.ORB_SIZE - 1)
+            before = above >= extent or (below < extent and above > below)
             if before:
                 self._controls_layout.setDirection(QBoxLayout.Direction.BottomToTop)
                 self._root.addWidget(self._controls, 0, Qt.AlignmentFlag.AlignLeft if self._edge == "left" else Qt.AlignmentFlag.AlignRight)
@@ -467,10 +509,20 @@ class RagbaarWindow(QWidget):
                 self._root.addWidget(self._orb, 0, Qt.AlignmentFlag.AlignLeft if self._edge == "left" else Qt.AlignmentFlag.AlignRight)
                 self._root.addWidget(self._controls, 0, Qt.AlignmentFlag.AlignLeft if self._edge == "left" else Qt.AlignmentFlag.AlignRight)
         else:
-            before = anchor.x() - screen.left() > screen.right() - anchor.x()
+            extent = self._controls.sizeHint().width() + self.CONTROL_GAP
+            left = anchor.x() - screen.left()
+            right = screen.right() - (anchor.x() + self.ORB_SIZE - 1)
+            if left >= extent and right >= extent:
+                before = left > right
+            elif left >= extent:
+                before = True
+            elif right >= extent:
+                before = False
+            else:
+                before = left > right
             if before:
                 self._controls_layout.setDirection(QBoxLayout.Direction.RightToLeft)
-                self._root.setDirection(QBoxLayout.Direction.RightToLeft)
+                self._root.setDirection(QBoxLayout.Direction.LeftToRight)
                 self._root.addWidget(self._controls, 0, Qt.AlignmentFlag.AlignTop if self._edge == "top" else Qt.AlignmentFlag.AlignBottom)
                 self._root.addWidget(self._orb, 0, Qt.AlignmentFlag.AlignTop if self._edge == "top" else Qt.AlignmentFlag.AlignBottom)
             else:
@@ -483,6 +535,7 @@ class RagbaarWindow(QWidget):
         self._controls.setVisible(self._expanded)
         self._root.invalidate()
         self._root.activate()
+        self._position_volume_value()
 
     def enterEvent(self, event) -> None:
         self._leave_timer.stop()
@@ -494,9 +547,17 @@ class RagbaarWindow(QWidget):
         super().leaveEvent(event)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
-        if watched is self._settings and event.type() == QEvent.Type.Enter:
+        if watched is self._volume_slider:
+            if event.type() == QEvent.Type.Enter:
+                self._show_volume_value()
+            elif event.type() == QEvent.Type.Leave and not self._volume_slider.isSliderDown():
+                self._hide_volume_value_later()
+            elif event.type() == QEvent.Type.Resize:
+                self._position_volume_value()
+        settings = getattr(self, "_settings", None)
+        if settings is not None and watched is settings and event.type() == QEvent.Type.Enter:
             self._leave_timer.stop()
-        elif watched is self._settings and event.type() == QEvent.Type.Leave:
+        elif settings is not None and watched is settings and event.type() == QEvent.Type.Leave:
             self._leave_timer.start()
         if watched is self._orb:
             if event.type() == QEvent.Type.MouseButtonPress:
@@ -656,13 +717,11 @@ class RagbaarWindow(QWidget):
     def _toggle_listening(self) -> None:
         if self._listening_requested:
             self._listening_requested = False
-            self._toggle_button.setText("Ⅱ")
             self._toggle_button.setEnabled(False)
             self._toggle_button.setToolTip("Pausing listening…")
             self.stop_requested.emit()
         else:
             self._listening_requested = True
-            self._toggle_button.setText("…")
             self._toggle_button.setEnabled(False)
             self._toggle_button.setToolTip("Starting listening…")
             self.start_requested.emit()
@@ -693,13 +752,49 @@ class RagbaarWindow(QWidget):
     @Slot(int)
     def _update_volume_label(self, percent: int) -> None:
         self._volume_value.setText(f"{percent}%")
+        self._position_volume_value()
+
+    def _position_volume_value(self) -> None:
+        if not hasattr(self, "_volume_value"):
+            return
+        slider = self._volume_slider
+        span = max(0, (slider.width() if slider.orientation() == Qt.Orientation.Horizontal
+                       else slider.height()) - 14)
+        value_range = max(1, slider.maximum() - slider.minimum())
+        fraction = (slider.value() - slider.minimum()) / value_range
+        width, height = 40, 20
+        if slider.orientation() == Qt.Orientation.Horizontal:
+            center_x = slider.x() + 7 + round(fraction * span)
+            x = max(0, min(center_x - width // 2, slider.width() - width))
+            y = 1
+        else:
+            center_y = slider.y() + 7 + round((1.0 - fraction) * span)
+            x = (slider.width() - width) // 2
+            y = max(0, min(center_y - height // 2, slider.height() - height))
+        self._volume_value.setGeometry(x, y, width, height)
+        self._volume_value.raise_()
+
+    @Slot()
+    def _show_volume_value(self) -> None:
+        self._volume_hide_timer.stop()
+        self._position_volume_value()
+        self._volume_value.show()
+        self._volume_value.raise_()
+
+    @Slot()
+    def _hide_volume_value_later(self) -> None:
+        if self._volume_slider.isSliderDown():
+            return
+        self._volume_hide_timer.start()
 
     @Slot(str, bool)
     def _set_status(self, message: str, listening: bool) -> None:
         self._listening = listening
         self._listening_requested = listening
         self._toggle_button.setEnabled(True)
-        self._toggle_button.setText("Ⅱ" if listening else "▶")
+        self._toggle_button.setIcon(QIcon(
+            self._dock_icons["pause" if listening else "play"]
+        ))
         self._toggle_button.setToolTip("Pause listening" if listening else "Start listening")
         self._toggle_button.setAccessibleName(self._toggle_button.toolTip())
         self._settings.status_text.setText(message)
