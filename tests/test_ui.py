@@ -4,8 +4,8 @@ import os
 import time
 import unittest
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QBoxLayout
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtWidgets import QApplication, QGridLayout
 
 from ragbaarhci.ui import RagbaarWindow
 
@@ -41,11 +41,11 @@ class RagbaarWindowTests(unittest.TestCase):
     def test_starts_as_edge_orb_and_expands_with_vertical_volume(self) -> None:
         window = self.make_window()
         try:
-            self.assertEqual(window.size().width(), 50)
-            self.assertEqual(window.size().height(), 50)
+            self.assertEqual(window.size().width(), window.ORB_SIZE + 2 * window.GLOW_EXTENT)
+            self.assertEqual(window.size().height(), window.ORB_SIZE + 2 * window.GLOW_EXTENT)
             self.assertEqual(window._edge, "left")
             self.assertFalse(window._brand_pixmap.isNull())
-            self.assertEqual(window._orb.accessibleName(), "Ragbaar controls")
+            self.assertEqual(window._orb.accessibleName(), "RagbaarHCI")
             self.assertEqual(window._close_button.objectName(), "dockButton")
             self.assertFalse(window._volume_icon.pixmap().isNull())
             for icon in window._dock_icons.values():
@@ -56,8 +56,25 @@ class RagbaarWindowTests(unittest.TestCase):
             self.app.processEvents()
             self.assertTrue(window._controls.isVisible())
             self.assertEqual(window._orb.mapToGlobal(window._orb.rect().topLeft()), orb_position)
-            self.assertEqual(window._root.direction(), QBoxLayout.Direction.TopToBottom)
+            self.assertIsInstance(window._root, QGridLayout)
             self.wait_for_animation(window)
+            self.assertTrue(window._window_actions.isVisible())
+            self.assertLessEqual(
+                abs(window._orb.geometry().center().x()
+                    - window._window_actions.geometry().center().x()),
+                2,
+            )
+            controls_above = window._controls.geometry().bottom() <= window._orb.geometry().top()
+            if controls_above:
+                self.assertGreaterEqual(
+                    window._window_actions.geometry().top(),
+                    window._orb.geometry().bottom(),
+                )
+            else:
+                self.assertLessEqual(
+                    window._window_actions.geometry().bottom(),
+                    window._orb.geometry().top(),
+                )
             self.assertTrue(
                 window._controls.geometry().bottom() <= window._orb.geometry().top()
                 or window._controls.geometry().top() >= window._orb.geometry().bottom()
@@ -65,7 +82,7 @@ class RagbaarWindowTests(unittest.TestCase):
             self.assertEqual(window._volume_slider.orientation(), Qt.Orientation.Vertical)
             self.assertEqual(window._volume_capsule.size().width(), 50)
             self.assertEqual(window._volume_capsule.size().height(), 132)
-            self.assertEqual(window._toggle_button.toolTip(), "Start listening")
+            self.assertEqual(window._toggle_button.toolTip(), "play/pause")
             self.assertEqual(window._volume_slider.value(), 100)
             self.assertEqual(
                 window._volume_icon.geometry().center().x(),
@@ -95,12 +112,47 @@ class RagbaarWindowTests(unittest.TestCase):
         finally:
             self.close_window(window)
 
+    def test_edge_snap_keeps_action_group_clearance_from_corners(self) -> None:
+        window = self.make_window()
+        try:
+            screen = QApplication.primaryScreen().availableGeometry()
+            clearance = max(window._window_actions.width(), window._window_actions.height())
+            orb_local = window._orb.pos()
+            cases = (
+                ("left", QPoint(screen.left(), screen.top())),
+                ("right", QPoint(screen.right() - window.ORB_SIZE + 1, screen.top())),
+                ("top", QPoint(screen.left(), screen.top())),
+                ("bottom", QPoint(screen.left(), screen.bottom() - window.ORB_SIZE + 1)),
+            )
+            for edge, corner_anchor in cases:
+                window._edge = edge
+                window.move(corner_anchor - orb_local)
+                target = window._edge_position(screen)
+                snapped_orb = target + orb_local
+                if edge == "left":
+                    self.assertEqual(snapped_orb.x(), screen.left())
+                    self.assertEqual(snapped_orb.y(), screen.top() + clearance)
+                elif edge == "right":
+                    self.assertEqual(snapped_orb.x(), screen.right() - window.ORB_SIZE + 1)
+                    self.assertEqual(snapped_orb.y(), screen.top() + clearance)
+                elif edge == "top":
+                    self.assertEqual(snapped_orb.x(), screen.left() + clearance)
+                    self.assertEqual(snapped_orb.y(), screen.top())
+                else:
+                    self.assertEqual(snapped_orb.x(), screen.left() + clearance)
+                    self.assertEqual(snapped_orb.y(), screen.bottom() - window.ORB_SIZE + 1)
+        finally:
+            self.close_window(window)
+
     def test_top_edge_uses_horizontal_volume_and_settings_surface(self) -> None:
         window = self.make_window()
         try:
             window._edge = "top"
             screen = QApplication.primaryScreen().availableGeometry()
-            window.move(screen.right() - 49, screen.top())
+            window.move(
+                screen.right() - window.ORB_SIZE + 1 - window.GLOW_EXTENT,
+                screen.top() - window.GLOW_EXTENT,
+            )
             window._layout_for_edge()
             window._expanded = False
             orb_position = window._orb.mapToGlobal(window._orb.rect().topLeft())
@@ -115,12 +167,16 @@ class RagbaarWindowTests(unittest.TestCase):
                 1,
             )
             self.assertEqual(window._orb.mapToGlobal(window._orb.rect().topLeft()), orb_position)
-            self.assertEqual(window._root.direction(), QBoxLayout.Direction.LeftToRight)
+            self.assertIsInstance(window._root, QGridLayout)
             self.wait_for_animation(window)
             self.assertLess(window._controls.geometry().right(), window._orb.geometry().left())
-            self.assertGreaterEqual(window.frameGeometry().left(), screen.left())
-            self.assertLessEqual(window.frameGeometry().right(), screen.right())
-            self.assertEqual(window._volume_capsule.height(), window._orb.height())
+            self.assertGreater(window._window_actions.geometry().top(), window._orb.geometry().bottom())
+            self.assertLessEqual(
+                abs(window._window_actions.geometry().center().x()
+                    - window._orb.geometry().center().x()),
+                2,
+            )
+            self.assertEqual(window._volume_capsule.height(), 50)
 
             window._toggle_settings()
             self.app.processEvents()
@@ -138,19 +194,22 @@ class RagbaarWindowTests(unittest.TestCase):
             window._close_for_drag(orb_position)
             self.assertFalse(window._controls.isVisible())
             self.assertFalse(window._settings.isVisible())
-            self.assertEqual(window.size().width(), 50)
+            self.assertEqual(window.size().width(), window.ORB_SIZE + 2 * window.GLOW_EXTENT)
             self.assertEqual(window._orb.mapToGlobal(window._orb.rect().topLeft()), orb_position)
 
             window._edge = "bottom"
-            window.move(screen.right() - 49, screen.bottom() - 49)
+            window.move(
+                screen.right() - window.ORB_SIZE + 1 - window.GLOW_EXTENT,
+                screen.bottom() - window.ORB_SIZE + 1 - window.GLOW_EXTENT,
+            )
             window._layout_for_edge()
             orb_position = window._orb.mapToGlobal(window._orb.rect().topLeft())
             window._expand()
             self.wait_for_animation(window)
-            self.assertEqual(window._volume_capsule.height(), window._orb.height())
+            self.assertEqual(window._volume_capsule.height(), 50)
             self.assertLess(window._controls.geometry().right(), window._orb.geometry().left())
-            self.assertGreaterEqual(window.frameGeometry().left(), screen.left())
-            self.assertLessEqual(window.frameGeometry().right(), screen.right())
+            self.assertLess(window._window_actions.geometry().bottom(), window._orb.geometry().top())
+            self.assertEqual(window._volume_capsule.height(), 50)
             self.assertEqual(window._orb.mapToGlobal(window._orb.rect().topLeft()), orb_position)
         finally:
             self.close_window(window)

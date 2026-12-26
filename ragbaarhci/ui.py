@@ -14,7 +14,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QComboBox, QDialog, QFrame, QGraphicsOpacityEffect,
-    QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QMenu, QPushButton, QSlider,
+    QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QLabel, QMenu, QPushButton, QSlider,
     QSystemTrayIcon, QToolTip,
     QVBoxLayout, QWidget,
 )
@@ -375,7 +375,7 @@ class RagbaarWindow(QWidget):
 
     def _build_ui(self) -> None:
         self.setStyleSheet(stylesheet())
-        self._root = QBoxLayout(QBoxLayout.Direction.LeftToRight, self)
+        self._root = QGridLayout(self)
         self._root.setContentsMargins(
             self.GLOW_EXTENT, self.GLOW_EXTENT,
             self.GLOW_EXTENT, self.GLOW_EXTENT,
@@ -439,22 +439,29 @@ class RagbaarWindow(QWidget):
         )
         self._settings_button.clicked.connect(self._toggle_settings)
         self._minimize_button = self._make_icon_button(
-            self._dock_icons["minimize"], "minimize to tray",
+            self._dock_icons["minimize"], "minimize to tray", size=25,
         )
         self._minimize_button.clicked.connect(self._minimize_to_tray)
         self._close_button = self._make_icon_button(
-            self._dock_icons["close"], "exit",
+            self._dock_icons["close"], "exit", size=25,
         )
         self._close_button.clicked.connect(self.close)
+        self._window_actions = QWidget(self)
+        self._window_actions.setFixedSize(50, 50)
+        window_actions_layout = QGridLayout(self._window_actions)
+        window_actions_layout.setContentsMargins(0, 0, 0, 0)
+        window_actions_layout.setSpacing(0)
+        window_actions_layout.addWidget(self._minimize_button, 0, 1)
+        window_actions_layout.addWidget(self._close_button, 1, 0)
         self._controls_layout.addWidget(self._volume_capsule)
         self._controls_layout.addWidget(self._toggle_button)
         self._controls_layout.addWidget(self._settings_button)
-        self._controls_layout.addWidget(self._minimize_button)
-        self._controls_layout.addWidget(self._close_button)
         self._controls.hide()
+        self._window_actions.hide()
 
-        self._root.addWidget(self._orb)
-        self._root.addWidget(self._controls)
+        self._root.addWidget(self._orb, 0, 0)
+        self._root.addWidget(self._controls, 0, 1)
+        self._root.addWidget(self._window_actions, 0, 2)
 
         self._controls_opacity = QGraphicsOpacityEffect(self._controls)
         self._controls_opacity.setOpacity(0.0)
@@ -486,12 +493,15 @@ class RagbaarWindow(QWidget):
         self._drag_targets = (self._orb,)
 
     @staticmethod
-    def _make_icon_button(icon_pixmap: QPixmap, tooltip: str) -> QPushButton:
+    def _make_icon_button(
+        icon_pixmap: QPixmap, tooltip: str, size: int = 50,
+    ) -> QPushButton:
         button = QPushButton()
         button.setIcon(QIcon(icon_pixmap))
-        button.setIconSize(QSize(23, 23))
+        icon_size = 13 if size == 25 else 23
+        button.setIconSize(QSize(icon_size, icon_size))
         button.setObjectName("dockButton")
-        button.setFixedSize(50, 50)
+        button.setFixedSize(size, size)
         button.setToolTip(tooltip)
         button.setAccessibleName(tooltip)
         button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
@@ -521,12 +531,9 @@ class RagbaarWindow(QWidget):
 
     def _layout_for_edge(self) -> None:
         vertical_controls = self._edge in ("left", "right")
-        self._root.setDirection(
-            QBoxLayout.Direction.TopToBottom if vertical_controls
-            else QBoxLayout.Direction.LeftToRight
-        )
         self._root.removeWidget(self._orb)
         self._root.removeWidget(self._controls)
+        self._root.removeWidget(self._window_actions)
         if vertical_controls:
             self._controls_layout.setDirection(QBoxLayout.Direction.TopToBottom)
             self._controls_layout.setAlignment(Qt.AlignmentFlag.AlignHCenter)
@@ -568,42 +575,77 @@ class RagbaarWindow(QWidget):
         anchor = self._orb.mapToGlobal(QPoint(0, 0))
         if vertical_controls:
             extent = self._controls.sizeHint().height() + self.CONTROL_GAP
+            action_extent = self._window_actions.height() + self.CONTROL_GAP
             above = anchor.y() - screen.top()
             below = screen.bottom() - (anchor.y() + self.ORB_SIZE - 1)
-            before = above >= extent or (below < extent and above > below)
-            if before:
-                self._controls_layout.setDirection(QBoxLayout.Direction.BottomToTop)
-                self._root.addWidget(self._controls, 0, Qt.AlignmentFlag.AlignHCenter)
-                self._root.addWidget(self._orb, 0, Qt.AlignmentFlag.AlignHCenter)
-            else:
-                self._controls_layout.setDirection(QBoxLayout.Direction.TopToBottom)
-                self._root.addWidget(self._orb, 0, Qt.AlignmentFlag.AlignHCenter)
-                self._root.addWidget(self._controls, 0, Qt.AlignmentFlag.AlignHCenter)
-        else:
-            extent = self._controls.sizeHint().width() + self.CONTROL_GAP
-            left = anchor.x() - screen.left()
-            right = screen.right() - (anchor.x() + self.ORB_SIZE - 1)
-            if left >= extent and right >= extent:
-                before = left > right
-            elif left >= extent:
+            if above >= extent and below >= action_extent:
                 before = True
-            elif right >= extent:
+            elif below >= extent and above >= action_extent:
                 before = False
             else:
+                before = above > below
+
+            column = 0 if self._edge == "left" else 1
+            if before:
+                self._controls_layout.setDirection(QBoxLayout.Direction.BottomToTop)
+                self._root.addWidget(self._controls, 0, column, Qt.AlignmentFlag.AlignHCenter)
+                self._root.addWidget(self._orb, 1, column, Qt.AlignmentFlag.AlignHCenter)
+                self._root.addWidget(self._window_actions, 2, column, Qt.AlignmentFlag.AlignHCenter)
+            else:
+                self._controls_layout.setDirection(QBoxLayout.Direction.TopToBottom)
+                self._root.addWidget(self._window_actions, 0, column, Qt.AlignmentFlag.AlignHCenter)
+                self._root.addWidget(self._orb, 1, column, Qt.AlignmentFlag.AlignHCenter)
+                self._root.addWidget(self._controls, 2, column, Qt.AlignmentFlag.AlignHCenter)
+        else:
+            extent = self._controls.sizeHint().width() + self.CONTROL_GAP
+            action_extent = self._window_actions.width() + self.CONTROL_GAP
+            left = anchor.x() - screen.left()
+            right = screen.right() - (anchor.x() + self.ORB_SIZE - 1)
+            left_pair_fits = left >= extent and right >= action_extent
+            right_pair_fits = right >= extent and left >= action_extent
+            if left_pair_fits and right_pair_fits:
                 before = left > right
+                actions_opposite = True
+            elif left_pair_fits:
+                before = True
+                actions_opposite = True
+            elif right_pair_fits:
+                before = False
+                actions_opposite = True
+            elif left >= extent:
+                before = True
+                actions_opposite = False
+            elif right >= extent:
+                before = False
+                actions_opposite = False
+            else:
+                before = left > right
+                actions_opposite = False
+
+            orb_row = 0 if self._edge == "top" else 1
+            other_row = 1 - orb_row
             if before:
                 self._controls_layout.setDirection(QBoxLayout.Direction.RightToLeft)
-                self._root.setDirection(QBoxLayout.Direction.LeftToRight)
-                self._root.addWidget(self._controls, 0, Qt.AlignmentFlag.AlignVCenter)
-                self._root.addWidget(self._orb, 0, Qt.AlignmentFlag.AlignVCenter)
+                self._root.addWidget(self._controls, orb_row, 0, Qt.AlignmentFlag.AlignVCenter)
+                self._root.addWidget(self._orb, orb_row, 1, Qt.AlignmentFlag.AlignVCenter)
+                if actions_opposite:
+                    self._root.addWidget(self._window_actions, orb_row, 2, Qt.AlignmentFlag.AlignVCenter)
+                else:
+                    self._root.addWidget(self._window_actions, other_row, 1, Qt.AlignmentFlag.AlignHCenter)
             else:
                 self._controls_layout.setDirection(QBoxLayout.Direction.LeftToRight)
-                self._root.setDirection(QBoxLayout.Direction.LeftToRight)
-                self._root.addWidget(self._orb, 0, Qt.AlignmentFlag.AlignVCenter)
-                self._root.addWidget(self._controls, 0, Qt.AlignmentFlag.AlignVCenter)
+                if actions_opposite:
+                    self._root.addWidget(self._window_actions, orb_row, 0, Qt.AlignmentFlag.AlignVCenter)
+                    self._root.addWidget(self._orb, orb_row, 1, Qt.AlignmentFlag.AlignVCenter)
+                    self._root.addWidget(self._controls, orb_row, 2, Qt.AlignmentFlag.AlignVCenter)
+                else:
+                    self._root.addWidget(self._orb, orb_row, 0, Qt.AlignmentFlag.AlignVCenter)
+                    self._root.addWidget(self._controls, orb_row, 1, Qt.AlignmentFlag.AlignVCenter)
+                    self._root.addWidget(self._window_actions, other_row, 0, Qt.AlignmentFlag.AlignHCenter)
         self._orb.edge = self._edge
         self._orb.update()
         self._controls.setVisible(self._expanded)
+        self._window_actions.setVisible(self._expanded)
         self._root.invalidate()
         self._root.activate()
 
@@ -669,6 +711,7 @@ class RagbaarWindow(QWidget):
             anchor = self._orb.mapToGlobal(QPoint(0, 0))
         self._expanded = False
         self._controls.hide()
+        self._window_actions.hide()
         self._resize_layout()
         if initial:
             screen = QApplication.primaryScreen().availableGeometry()
@@ -683,14 +726,27 @@ class RagbaarWindow(QWidget):
         anchor = self._orb.mapToGlobal(QPoint(0, 0))
         orb_x = max(screen.left(), min(anchor.x(), screen.right() - self.ORB_SIZE + 1))
         orb_y = max(screen.top(), min(anchor.y(), screen.bottom() - self.ORB_SIZE + 1))
-        if self._edge == "left":
-            orb_x = screen.left()
-        elif self._edge == "right":
-            orb_x = screen.right() - self.ORB_SIZE + 1
-        elif self._edge == "top":
-            orb_y = screen.top()
+        clearance = max(self._window_actions.width(), self._window_actions.height())
+        if self._edge in ("left", "right"):
+            clearance = min(clearance, max(0, (screen.height() - self.ORB_SIZE) // 2))
+            orb_y = max(
+                screen.top() + clearance,
+                min(orb_y, screen.bottom() - self.ORB_SIZE + 1 - clearance),
+            )
+            if self._edge == "left":
+                orb_x = screen.left()
+            else:
+                orb_x = screen.right() - self.ORB_SIZE + 1
         else:
-            orb_y = screen.bottom() - self.ORB_SIZE + 1
+            clearance = min(clearance, max(0, (screen.width() - self.ORB_SIZE) // 2))
+            orb_x = max(
+                screen.left() + clearance,
+                min(orb_x, screen.right() - self.ORB_SIZE + 1 - clearance),
+            )
+            if self._edge == "top":
+                orb_y = screen.top()
+            else:
+                orb_y = screen.bottom() - self.ORB_SIZE + 1
         return QPoint(orb_x, orb_y) - self._orb.pos()
 
     def _place_at_edge(self, screen) -> None:
@@ -786,6 +842,7 @@ class RagbaarWindow(QWidget):
         self._edge = min(distances, key=lambda edge: distances[edge])
         self._expanded = False
         self._controls.hide()
+        self._window_actions.hide()
         self._layout_for_edge()
         self._resize_layout()
         target = self._edge_position(bounds)
