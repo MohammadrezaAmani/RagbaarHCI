@@ -33,6 +33,10 @@ target_link_libraries(ragbaar_audio PUBLIC
     juce::juce_recommended_warning_flags
 )
 
+add_library(ragbaar_audio_bridge SHARED src/AudioBridge.cpp)
+set_target_properties(ragbaar_audio_bridge PROPERTIES OUTPUT_NAME "RagbaarAudioBridge")
+target_link_libraries(ragbaar_audio_bridge PRIVATE ragbaar_audio)
+
 juce_add_gui_app(ragbaar_audio_demo
     PRODUCT_NAME "Ragbaar Audio Engine Test"
     COMPANY_NAME "Ragbaar"

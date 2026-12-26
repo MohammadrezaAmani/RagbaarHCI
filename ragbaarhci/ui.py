@@ -14,7 +14,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ragbaarhci.input_capture import InputCapture
+from ragbaarhci.input_capture import CapturedInput, InputCapture
+from ragbaarhci.music_playback import MusicPlayback
 
 
 class CaptureWorker(QObject):
@@ -27,6 +28,7 @@ class CaptureWorker(QObject):
     def __init__(self) -> None:
         super().__init__()
         self._capture = InputCapture()
+        self._music = MusicPlayback()
         self._health_timer = QTimer(self)
         self._health_timer.setInterval(500)
         self._health_timer.timeout.connect(self._check_health)
@@ -34,38 +36,61 @@ class CaptureWorker(QObject):
     @Slot()
     def start_monitoring(self) -> None:
         try:
-            self._capture.start(self.event_received.emit)
+            self._capture.start(self._on_captured_event)
         except Exception as error:
             active = self._capture.running
             if active:
                 self._health_timer.start()
             self.status_changed.emit(str(error), active)
-        else:
-            self._health_timer.start()
-            self.status_changed.emit("Monitoring active", True)
+            return
+
+        self._health_timer.start()
+        self.status_changed.emit("Monitoring active · starting LSTM audio", True)
+        try:
+            self._music.start(
+                lambda message: self.status_changed.emit(message, self._capture.running)
+            )
+        except Exception as error:
+            self.status_changed.emit(f"Monitoring active · music unavailable: {error}", True)
 
     @Slot()
     def stop_monitoring(self) -> None:
         self._health_timer.stop()
+        errors: list[str] = []
         try:
             self._capture.stop()
         except Exception as error:
-            active = self._capture.running
-            if active:
-                self._health_timer.start()
-            self.status_changed.emit(f"Stopped with listener error: {error}", active)
-        else:
-            self.status_changed.emit("Monitoring stopped", False)
+            errors.append(f"input listener error: {error}")
+        try:
+            self._music.stop()
+        except Exception as error:
+            errors.append(f"music worker error: {error}")
+
+        active = self._capture.running
+        if active:
+            self._health_timer.start()
+        message = "; ".join(errors) if errors else "Monitoring stopped"
+        self.status_changed.emit(message, active)
 
     @Slot()
     def shutdown(self) -> None:
         self._health_timer.stop()
+        errors: list[str] = []
         try:
             self._capture.stop()
         except Exception as error:
-            self.status_changed.emit(f"Shutdown listener error: {error}", False)
-        finally:
-            self.stopped.emit()
+            errors.append(f"input listener error: {error}")
+        try:
+            self._music.stop()
+        except Exception as error:
+            errors.append(f"music worker error: {error}")
+        if errors:
+            self.status_changed.emit(f"Shutdown: {'; '.join(errors)}", False)
+        self.stopped.emit()
+
+    def _on_captured_event(self, captured: CapturedInput) -> None:
+        self.event_received.emit(captured.summary)
+        self._music.submit(captured)
 
     @Slot()
     def _check_health(self) -> None:
@@ -77,6 +102,10 @@ class CaptureWorker(QObject):
                 self._capture.stop()
             except Exception as stop_error:
                 error = RuntimeError(f"{error}; cleanup also failed: {stop_error}")
+            try:
+                self._music.stop()
+            except Exception as stop_error:
+                error = RuntimeError(f"{error}; music cleanup also failed: {stop_error}")
             active = self._capture.running
             if active:
                 self._health_timer.start()

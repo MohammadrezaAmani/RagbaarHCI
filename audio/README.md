@@ -1,9 +1,9 @@
 # RagbaarHCI JUCE audio prototype
 
-This is a separate C++ audio engine and a small JUCE test application. It does
-not depend on PySide6, the Python input listeners, Tone.js, LoopMIDI, or FL
-Studio. The audio engine API is intended to be called by the future RagbaarHCI
-integration layer.
+This contains the C++ audio engine, a small JUCE test application, and
+`RagbaarAudioBridge.dll`, a narrow C ABI used by the PySide6 desktop app. The
+engine remains independent of the UI, Python input listeners, Tone.js, LoopMIDI,
+and FL Studio.
 
 ## Build requirements
 
@@ -12,18 +12,22 @@ integration layer.
 - Visual Studio 2022 with the Desktop development with C++ workload (Windows)
 - Network access on the first configure so CMake can fetch JUCE 8.0.8
 
-Configure and build a release test app from the repository root:
+Configure and build the JUCE demo and Python bridge from the repository root:
 
 ```powershell
-cmake -S audio -B audio/build -G "Visual Studio 17 2022" -A x64
-cmake --build audio/build --config Release
-Get-ChildItem -Path audio/build -Filter RagbaarAudioDemo.exe -Recurse
+cmake -S audio -B audio/build-msvc -G "Visual Studio 17 2022" -A x64
+cmake --build audio/build-msvc --config Release --parallel 4
 ```
 
-Run the executable path returned by the final command. Select a channel and
-instrument, then click the on-screen piano. If a MIDI controller is connected,
-select it in the MIDI input list and play it directly. Audio is sent to the
-Windows audio device selected by JUCE; no virtual MIDI cable or DAW is needed.
+The Python desktop app loads `audio/build-msvc/Release/RagbaarAudioBridge.dll`.
+After installing the Python requirements, run `python main.py` and click **Start
+monitoring**. Global keyboard and mouse events trigger notes from the bundled
+Essen LSTM through the JUCE engine. No virtual MIDI cable or DAW is needed.
+
+To test the engine independently, run
+`audio/build-msvc/ragbaar_audio_demo_artefacts/Release/RagbaarAudioDemo.exe`.
+Select an instrument and click the on-screen piano, or choose a connected MIDI
+input. Audio is sent to the Windows audio device selected by JUCE.
 
 ## Engine layout
 
@@ -52,6 +56,6 @@ registering them with `AudioEngine::addInstrument()` before calling
 
 JUCE 8 is available under its AGPLv3 or commercial terms. Review the current
 JUCE licence before distributing a closed-source RagbaarHCI executable; a
-standalone `.exe` does not remove those obligations. This prototype builds a
-test executable only and does not yet package or embed the engine into the
-Python desktop application.
+standalone `.exe` does not remove those obligations. The bridge is currently built for local development; standalone PyInstaller
+packaging must include the bridge DLL, its runtime dependencies, and the Essen
+LSTM assets.

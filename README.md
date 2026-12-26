@@ -1,22 +1,23 @@
 # RagbaarHCI
 
-A minimal native Windows desktop milestone for validating OS-level keyboard and
-mouse capture. It follows the RagbaarNet typing channel's 80 ms mouse-movement
-sampling cadence, but runs as a standalone PySide6 app and uses `pynput` global
-listeners. An independent JUCE/C++ software-synthesizer prototype lives in
-`audio/` and is documented in [`audio/README.md`](audio/README.md).
+A lightweight Windows desktop app that captures OS-level keyboard and mouse
+events and sonifies them with the RagbaarNet Essen LSTM and a JUCE software
+synthesizer. The PySide6 overlay and global `pynput` listeners remain separate
+from the LSTM inference worker and real-time C++ audio engine.
 
 ## Project layout
 
 ```text
 main.py
 ragbaarhci/
-  input_capture.py  # independent pynput listener module
+  input_capture.py  # privacy-limited global pynput listeners
+  music_playback.py # ONNX LSTM worker and JUCE bridge wrapper
   ui.py             # PySide6 overlay and worker-thread integration
+  assets/music/     # Essen LSTM ONNX model, mapping, and seed corpus
 audio/
-  CMakeLists.txt    # JUCE audio engine and standalone test app
+  CMakeLists.txt    # JUCE engine, Python bridge DLL, and audio demo
   include/          # independent audio engine interfaces
-  src/              # audio engine and synthesizer implementation
+  src/              # engine, synthesizer, and C ABI bridge
   demo/             # MIDI/on-screen-keyboard test interface
 requirements.txt
 ```
@@ -29,14 +30,20 @@ Use Python 3.12 or later in a regular interactive Windows desktop session:
 py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
+cmake -S audio -B audio/build-msvc -G "Visual Studio 17 2022" -A x64
+cmake --build audio/build-msvc --config Release --parallel 4
 python main.py
 ```
 
 The floating window is frameless, draggable, and always on top. Click **Start
 monitoring**, switch to another application, then type or move/click the mouse.
-The most recent event appears in the overlay. **Stop monitoring** disables both
-listeners; collapsing the overlay does not change their state. Closing the
-window stops and joins the listener threads before the application exits.
+The most recent event appears in the overlay, and the bundled Essen LSTM generates
+notes through the JUCE synth on a 90 BPM sixteenth-note grid. Keyboard presses
+trigger generated notes; releases stop them after a short minimum articulation.
+Mouse movement is limited to one generated note per grid step, and movement
+notes decay automatically. **Stop monitoring** stops capture,
+inference, and playback; collapsing the overlay does not interrupt them. Closing
+the window stops listeners and the music worker cleanly.
 
 ## JUCE synthesizer prototype
 
@@ -52,8 +59,9 @@ architecture, and the JUCE licensing note.
   clipboard contents, or window contents.
 - Mouse movement is sampled at most once every 80 ms; left, right, and middle
   button press/release events are shown.
-- Events are held only long enough to update the overlay. This milestone does
-  not write them to disk or send them over a network.
+- Key IDs and event categories are held only in memory while notes are mapped;
+  no typed characters are sent to the LSTM. Input events are not written to disk
+  or sent over a network.
 - Capture starts only after the visible **Start monitoring** control is used.
 - `pynput` uses Windows input hooks for the current interactive desktop. It
   cannot capture input on the secure desktop (for example, the UAC consent
@@ -83,10 +91,12 @@ The milestone is not verified as passing until those steps have been run on the
 target Windows machine. This development environment cannot itself prove
 capture while another native application is focused.
 
-## Relation to the existing RagbaarNet projects
+## RagbaarNet model and audio bridge
 
-`ragbaar.ide` is the browser-based typing-channel preview and RagbaarNet's
-`Code` repository contains the broader Flask/Socket.IO research platform and
-music pipeline. This app deliberately does not embed either web UI, start a
-server, or load music-generation/audio models; it isolates the first milestone's
-native UI and global input-capture requirement.
+The desktop worker uses the same Essen LSTM ONNX model, note mapping, and seed
+corpus as the `ragbaar.ide` typing-channel preview. The Python worker performs
+CPU inference away from the Qt and JUCE audio threads; it passes generated MIDI
+pitches through `RagbaarAudioBridge.dll` into the JUCE command queue. The model
+receives no key text. Build the bridge with the CMake commands above before
+starting the desktop app. See [`audio/README.md`](audio/README.md) for the
+standalone piano/MIDI test app and JUCE licensing information.

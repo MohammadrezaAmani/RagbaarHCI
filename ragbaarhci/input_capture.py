@@ -1,7 +1,7 @@
 """Global keyboard and mouse capture, independent of the user interface.
 
-Only key identifiers and event types are emitted. Key character values are
-intentionally never read, retained, or passed to the callback.
+Only physical key identifiers and event categories are emitted. KeyCode.char is
+never read, and typed text is not retained or passed to the music generator.
 """
 
 from __future__ import annotations
@@ -9,10 +9,21 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from pynput import keyboard, mouse
 
-EventCallback = Callable[[str], None]
+
+@dataclass(frozen=True)
+class CapturedInput:
+    summary: str
+    source: str
+    action: str
+    identifier: str
+    event_class: str
+
+
+EventCallback = Callable[[CapturedInput], None]
 
 
 class InputCapture:
@@ -22,6 +33,7 @@ class InputCapture:
         self._mouse_interval = mouse_interval
         self._last_mouse_sample = 0.0
         self._lock = threading.Lock()
+        self._held_keys: set[str] = set()
         self._callback: EventCallback | None = None
         self._keyboard_listener: keyboard.Listener | None = None
         self._mouse_listener: mouse.Listener | None = None
@@ -37,6 +49,7 @@ class InputCapture:
 
         self._callback = callback
         self._last_mouse_sample = 0.0
+        self._held_keys.clear()
         keyboard_listener = keyboard.Listener(
             on_press=self._on_key_press,
             on_release=self._on_key_release,
@@ -51,8 +64,6 @@ class InputCapture:
         try:
             keyboard_listener.start()
             mouse_listener.start()
-            # Surface immediate hook initialization failures during Start rather
-            # than reporting success for a listener that already exited.
             keyboard_listener.join(0.05)
             mouse_listener.join(0.05)
             if not keyboard_listener.is_alive() or not mouse_listener.is_alive():
@@ -112,12 +123,13 @@ class InputCapture:
 
         self._keyboard_listener = None
         self._mouse_listener = None
+        self._held_keys.clear()
         if errors:
             raise RuntimeError("; ".join(errors))
 
     @staticmethod
     def _key_identifier(key: keyboard.Key | keyboard.KeyCode | None) -> str:
-        """Return a non-text identifier without consulting KeyCode.char."""
+        """Return a physical key identifier without consulting KeyCode.char."""
         if isinstance(key, keyboard.Key):
             return key.name
         if key is None:
@@ -127,16 +139,65 @@ class InputCapture:
             return f"VK_{virtual_key:02X}"
         return "UNKNOWN_KEY"
 
-    def _emit(self, summary: str) -> None:
+    @staticmethod
+    def _key_class(identifier: str) -> str:
+        if identifier.startswith("VK_"):
+            try:
+                virtual_key = int(identifier[3:], 16)
+            except ValueError:
+                return "typing_other"
+            if 0x41 <= virtual_key <= 0x5A:
+                return "typing_letter"
+            if 0x30 <= virtual_key <= 0x39 or 0x60 <= virtual_key <= 0x69:
+                return "typing_digit"
+            return {
+                0x08: "typing_delete",
+                0x09: "typing_indent",
+                0x0D: "typing_newline",
+                0x20: "typing_space",
+            }.get(virtual_key, "typing_other")
+
+        return {
+            "backspace": "typing_delete",
+            "tab": "typing_indent",
+            "enter": "typing_newline",
+            "space": "typing_space",
+        }.get(identifier.lower(), "typing_other")
+
+    def _emit(self, event: CapturedInput) -> None:
         callback = self._callback
         if callback is not None:
-            callback(summary)
+            callback(event)
 
     def _on_key_press(self, key: keyboard.Key | keyboard.KeyCode | None) -> None:
-        self._emit(f"Key {self._key_identifier(key)} · press")
+        identifier = self._key_identifier(key)
+        with self._lock:
+            if identifier in self._held_keys:
+                return
+            self._held_keys.add(identifier)
+
+        self._emit(CapturedInput(
+            summary=f"Key {identifier} · press",
+            source="keyboard",
+            action="onset",
+            identifier=identifier,
+            event_class=self._key_class(identifier),
+        ))
 
     def _on_key_release(self, key: keyboard.Key | keyboard.KeyCode | None) -> None:
-        self._emit(f"Key {self._key_identifier(key)} · release")
+        identifier = self._key_identifier(key)
+        with self._lock:
+            if identifier not in self._held_keys:
+                return
+            self._held_keys.remove(identifier)
+
+        self._emit(CapturedInput(
+            summary=f"Key {identifier} · release",
+            source="keyboard",
+            action="release",
+            identifier=identifier,
+            event_class=self._key_class(identifier),
+        ))
 
     def _on_mouse_move(self, x: int, y: int) -> None:
         now = time.monotonic()
@@ -144,7 +205,13 @@ class InputCapture:
             if now - self._last_mouse_sample < self._mouse_interval:
                 return
             self._last_mouse_sample = now
-        self._emit(f"Mouse moved · {x}, {y}")
+        self._emit(CapturedInput(
+            summary=f"Mouse moved · {x}, {y}",
+            source="mouse_move",
+            action="pulse",
+            identifier="mouse_move",
+            event_class="mousemove",
+        ))
 
     def _on_mouse_click(
         self,
@@ -158,6 +225,15 @@ class InputCapture:
             mouse.Button.right: "Right",
             mouse.Button.middle: "Middle",
         }.get(button)
-        if button_name is not None:
-            action = "press" if pressed else "release"
-            self._emit(f"{button_name} click · {action}")
+        if button_name is None:
+            return
+
+        button_id = button_name.lower()
+        action = "onset" if pressed else "release"
+        self._emit(CapturedInput(
+            summary=f"{button_name} click · {'press' if pressed else 'release'}",
+            source="mouse_click",
+            action=action,
+            identifier=f"mouse_{button_id}",
+            event_class=f"click_{button_id}",
+        ))
