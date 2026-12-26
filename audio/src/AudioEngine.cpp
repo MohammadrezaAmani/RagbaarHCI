@@ -170,7 +170,7 @@ void AudioEngine::audioDeviceIOCallbackWithContext(
     for (int offset = 0; offset < numSamples;)
     {
         const auto blockSize = juce::jmin(maximumBlockSize_, numSamples - offset);
-        renderBuffer_.clear(0, 0, 2, blockSize);
+        renderBuffer_.clear(0, blockSize);
 
         AudioCommand command;
         for (int processed = 0; processed < 256 && commands_.tryPop(command); ++processed)
