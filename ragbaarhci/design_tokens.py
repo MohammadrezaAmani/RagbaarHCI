@@ -120,6 +120,19 @@ def stylesheet() -> str:
         }}
         QPushButton#dockButton:pressed {{ background: rgba(106, 127, 150, 235); }}
         QPushButton#dockButton:focus {{ border: 2px solid {color['focus']}; }}
+        QMenu#trayMenu {{
+            background: {color['panel']};
+            border: 1px solid {color['border_soft']};
+            color: {color['text_primary']};
+            padding: 4px;
+        }}
+        QMenu#trayMenu::item {{
+            border-radius: 6px;
+            padding: 7px 24px;
+        }}
+        QMenu#trayMenu::item:selected {{
+            background: {color['surface_hover']};
+        }}
 
         QFrame#volumeCapsule QSlider::groove:vertical {{
             background: #35404d; width: 4px; border-radius: 2px;
