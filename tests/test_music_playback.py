@@ -50,6 +50,8 @@ class MusicPlaybackTests(unittest.TestCase):
 
         self.assertEqual(playback.tempo_bpm, 60)
         self.assertEqual(playback._clock_interval(playback.tempo_bpm), 0.25)
+        self.assertAlmostEqual(MusicPlayback._velocity_for("typing_key"), 0.744)
+        self.assertLessEqual(MusicPlayback._velocity_for("click_left"), 1.0)
 
         playback.set_tempo(49)
         self.assertEqual(playback.tempo_bpm, playback.minimum_tempo_bpm)
@@ -72,8 +74,8 @@ class MusicPlaybackTests(unittest.TestCase):
             thread.join(1.0)
 
         self.assertFalse(thread.is_alive())
-        self.assertIn((1, 60, 0.62), audio.note_ons)
-        self.assertIn((10, 60, 0.45), audio.note_ons)
+        self.assertIn((1, 60, 0.744), audio.note_ons)
+        self.assertIn((10, 60, 0.30), audio.note_ons)
         self.assertEqual(audio.instrument_selections, [1])
         self.assertEqual(audio.preset_selections, [89])
         self.assertEqual(

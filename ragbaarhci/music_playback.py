@@ -217,7 +217,8 @@ class MusicPlayback:
         ("Pad", 1, 89),
         ("Electric Guitar", 1, 27),
     )
-    accompaniment_velocity = 0.45
+    accompaniment_velocity = 0.30
+    melody_velocity_gain = 1.2
     default_tempo_bpm = 60
     minimum_tempo_bpm = 50
     maximum_tempo_bpm = 120
@@ -531,14 +532,16 @@ class MusicPlayback:
             return False
         return preset is None or audio.select_soundfont_preset(preset)
 
-    @staticmethod
-    def _velocity_for(event_class: str) -> float:
+    @classmethod
+    def _velocity_for(cls, event_class: str) -> float:
         if event_class.startswith("mousemove"):
-            return 0.42
-        if event_class.startswith("scroll_"):
-            return 0.48
-        if event_class.startswith("click_"):
-            return 0.78
-        if event_class in {"typing_space", "typing_newline"}:
-            return 0.72
-        return 0.62
+            base_velocity = 0.42
+        elif event_class.startswith("scroll_"):
+            base_velocity = 0.48
+        elif event_class.startswith("click_"):
+            base_velocity = 0.78
+        elif event_class in {"typing_space", "typing_newline"}:
+            base_velocity = 0.72
+        else:
+            base_velocity = 0.62
+        return min(1.0, base_velocity * cls.melody_velocity_gain)
