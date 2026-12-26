@@ -4,21 +4,20 @@ import signal
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QSize, QThread, QTimer, Qt, Signal, Slot
-from PySide6.QtGui import QCloseEvent, QIcon, QImageReader, QMouseEvent, QPixmap
+from PySide6.QtCore import (
+    QEasingCurve, QEvent, QObject, QPoint, QPropertyAnimation, QSize, QThread,
+    QTimer, Qt, Signal, Slot,
+)
+from PySide6.QtGui import (
+    QCloseEvent, QColor, QIcon, QImageReader, QLinearGradient, QMouseEvent,
+    QPainter, QPainterPath, QPixmap,
+)
 from PySide6.QtWidgets import (
-    QApplication,
-    QComboBox,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QPushButton,
-    QSlider,
-    QVBoxLayout,
-    QWidget,
+    QApplication, QBoxLayout, QComboBox, QDialog, QFrame, QGraphicsOpacityEffect,
+    QHBoxLayout, QLabel, QPushButton, QSlider, QVBoxLayout, QWidget,
 )
 
-from ragbaarhci.design_tokens import COLORS, SPACING, stylesheet
+from ragbaarhci.design_tokens import stylesheet
 from ragbaarhci.input_capture import CapturedInput, InputCapture
 from ragbaarhci.music_playback import MusicPlayback
 
@@ -134,6 +133,132 @@ class CaptureWorker(QObject):
             self.status_changed.emit(f"Listening unavailable: {error}", active)
 
 
+class _LogoOrb(QPushButton):
+    """Small translucent logo button with a softly dissolved dock-facing edge."""
+
+    def __init__(self, pixmap: QPixmap, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._pixmap = pixmap
+        self.edge = "left"
+        self.setFixedSize(50, 50)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        self.setAccessibleName("Ragbaar controls")
+        self.setToolTip("Ragbaar · drag to move")
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    def paintEvent(self, _event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        shape = QPainterPath()
+        shape.addEllipse(self.rect().adjusted(1, 1, -1, -1))
+        painter.setClipPath(shape)
+        if self.edge == "left":
+            glass = QLinearGradient(0, 0, self.width(), 0)
+        elif self.edge == "right":
+            glass = QLinearGradient(self.width(), 0, 0, 0)
+        elif self.edge == "top":
+            glass = QLinearGradient(0, 0, 0, self.height())
+        else:
+            glass = QLinearGradient(0, self.height(), 0, 0)
+        glass.setColorAt(0.0, QColor(24, 31, 43, 18))
+        glass.setColorAt(0.20, QColor(30, 39, 53, 115))
+        glass.setColorAt(0.58, QColor(30, 39, 53, 232))
+        glass.setColorAt(1.0, QColor(9, 13, 20, 248))
+        painter.fillPath(shape, glass)
+        painter.setClipping(False)
+        painter.setPen(QColor(220, 235, 255, 72))
+        painter.drawEllipse(self.rect().adjusted(1, 1, -2, -2))
+        if not self._pixmap.isNull():
+            logo = self._pixmap.scaled(
+                34, 34, Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            painter.drawPixmap((self.width() - logo.width()) // 2,
+                               (self.height() - logo.height()) // 2, logo)
+
+
+class _SettingsWindow(QDialog):
+    def __init__(self, parent: RagbaarWindow) -> None:
+        super().__init__(parent, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint)
+        self.setWindowTitle("Ragbaar settings")
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setObjectName("settingsWindow")
+        self.setMinimumWidth(300)
+        self.setStyleSheet(stylesheet())
+
+        surface = QFrame(self)
+        surface.setObjectName("surface")
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.addWidget(surface)
+        layout = QVBoxLayout(surface)
+        layout.setContentsMargins(18, 16, 18, 18)
+        layout.setSpacing(12)
+
+        header = QHBoxLayout()
+        title = QLabel("RAGBAAR  /  SETTINGS")
+        title.setObjectName("brand")
+        header.addWidget(title)
+        header.addStretch(1)
+        dismiss = QPushButton("×")
+        dismiss.setObjectName("windowControl")
+        dismiss.setFixedSize(30, 30)
+        dismiss.setAccessibleName("Close settings")
+        dismiss.clicked.connect(self.hide)
+        header.addWidget(dismiss)
+        layout.addLayout(header)
+
+        self.tempo_slider = QSlider(Qt.Orientation.Horizontal)
+        self.tempo_slider.setRange(MusicPlayback.minimum_tempo_bpm,
+                                  MusicPlayback.maximum_tempo_bpm)
+        self.tempo_slider.setValue(MusicPlayback.default_tempo_bpm)
+        self.tempo_slider.setAccessibleName("Tempo in beats per minute")
+        self.tempo_value = QLabel(f"{MusicPlayback.default_tempo_bpm} BPM")
+        self.tempo_value.setObjectName("controlValue")
+        self.tempo_slider.valueChanged.connect(
+            lambda value: self.tempo_value.setText(f"{value} BPM")
+        )
+        self.tempo_slider.valueChanged.connect(parent.tempo_requested)
+        self._add_field(layout, "TEMPO", self.tempo_slider, self.tempo_value)
+
+        self.instrument_selector = QComboBox()
+        self.instrument_selector.setObjectName("instrumentSelector")
+        self.instrument_selector.setAccessibleName("Generated instrument")
+        for name, _engine_index, _preset in MusicPlayback.instrument_options:
+            self.instrument_selector.addItem(name)
+        self.instrument_selector.currentIndexChanged.connect(parent.instrument_requested)
+        self._add_field(layout, "INSTRUMENT", self.instrument_selector)
+
+        status_heading = QLabel("ENGINE STATUS")
+        status_heading.setObjectName("eyebrow")
+        self.status_text = QLabel("Paused")
+        self.status_text.setObjectName("statusText")
+        self.status_text.setWordWrap(True)
+        layout.addWidget(status_heading)
+        layout.addWidget(self.status_text)
+
+        trigger_heading = QLabel("ACTIVE TRIGGERS")
+        trigger_heading.setObjectName("eyebrow")
+        self.trigger_text = QLabel("No active triggers")
+        self.trigger_text.setObjectName("eventText")
+        self.trigger_text.setWordWrap(True)
+        layout.addWidget(trigger_heading)
+        layout.addWidget(self.trigger_text)
+
+    @staticmethod
+    def _add_field(layout: QVBoxLayout, title: str, control: QWidget,
+                   value: QLabel | None = None) -> None:
+        heading = QLabel(title)
+        heading.setObjectName("eyebrow")
+        row = QHBoxLayout()
+        row.addWidget(control, 1)
+        if value is not None:
+            row.addWidget(value)
+        layout.addWidget(heading)
+        layout.addLayout(row)
+
+
 class RagbaarWindow(QWidget):
     start_requested = Signal()
     stop_requested = Signal()
@@ -142,14 +267,20 @@ class RagbaarWindow(QWidget):
     instrument_requested = Signal(int)
     volume_requested = Signal(int)
 
+    ORB_SIZE = 50
+    CONTROL_GAP = 9
+    EDGE_GAP = 9
+
     def __init__(self) -> None:
         super().__init__()
         self._listening = False
         self._listening_requested = False
         self._shutdown_requested = False
         self._allow_close = False
-        self._details_expanded = False
+        self._edge = "left"
         self._drag_offset: QPoint | None = None
+        self._drag_start: QPoint | None = None
+        self._expanded = False
 
         self.setWindowTitle("RagbaarHCI")
         self.setWindowFlags(
@@ -162,13 +293,17 @@ class RagbaarWindow(QWidget):
         app_icon = self._load_asset_pixmap(icons_dir / "RagbaarIcon.png", 256)
         self.setWindowIcon(QIcon(app_icon))
         self._brand_pixmap = self._load_asset_pixmap(
-            icons_dir / "RagbaarIcon White.png", 256,
+            icons_dir / "RagbaarLogo White.png", 256,
         )
-        self.setFixedSize(420, 250)
+        self._active_triggers: dict[str, str] = {}
+        self._trigger_expirations: dict[str, float] = {}
+        self._leave_timer = QTimer(self)
+        self._leave_timer.setSingleShot(True)
+        self._leave_timer.setInterval(220)
+        self._leave_timer.timeout.connect(self._collapse)
         self._build_ui()
         self._apply_style()
-        self._install_drag_targets()
-        self.move(80, 80)
+        self._position_collapsed(initial=True)
 
         self._thread = QThread(self)
         self._worker = CaptureWorker()
@@ -180,17 +315,12 @@ class RagbaarWindow(QWidget):
         self.volume_requested.connect(self._worker.set_volume)
         self.shutdown_requested.connect(self._worker.shutdown)
         self._worker.event_received.connect(self._show_event)
-        self._active_triggers: dict[str, str] = {}
-        self._trigger_expirations: dict[str, float] = {}
         self._trigger_timer = QTimer(self)
         self._trigger_timer.setInterval(100)
         self._trigger_timer.timeout.connect(self._expire_triggers)
         self._trigger_timer.start()
         self._worker.status_changed.connect(self._set_status)
-        self._worker.stopped.connect(
-            self._thread.quit,
-            Qt.ConnectionType.DirectConnection,
-        )
+        self._worker.stopped.connect(self._thread.quit, Qt.ConnectionType.DirectConnection)
         self._thread.finished.connect(self._worker.deleteLater)
         self._thread.finished.connect(self._finish_close)
         self._thread.start()
@@ -201,268 +331,299 @@ class RagbaarWindow(QWidget):
         source_size = reader.size()
         if not source_size.isEmpty():
             reader.setScaledSize(source_size.scaled(
-                QSize(max_dimension, max_dimension),
-                Qt.AspectRatioMode.KeepAspectRatio,
+                QSize(max_dimension, max_dimension), Qt.AspectRatioMode.KeepAspectRatio,
             ))
         return QPixmap.fromImage(reader.read())
 
     def _build_ui(self) -> None:
-        self._surface = QFrame(self)
-        self._surface.setObjectName("surface")
-        root = QVBoxLayout(self)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.addWidget(self._surface)
+        self.setStyleSheet(stylesheet())
+        self._root = QBoxLayout(QBoxLayout.Direction.LeftToRight, self)
+        self._root.setContentsMargins(0, 0, 0, 0)
+        self._root.setSpacing(self.CONTROL_GAP)
 
-        surface_layout = QVBoxLayout(self._surface)
-        surface_layout.setContentsMargins(
-            SPACING["window"], SPACING["section"],
-            SPACING["window"], SPACING["panel"],
-        )
-        surface_layout.setSpacing(SPACING["section"])
+        self._orb = _LogoOrb(self._brand_pixmap, self)
+        self._orb.installEventFilter(self)
+        self._controls = QWidget(self)
+        self._controls.setObjectName("dockControls")
+        self._controls_layout = QHBoxLayout(self._controls)
+        self._controls_layout.setContentsMargins(9, 9, 9, 9)
+        self._controls_layout.setSpacing(8)
 
-        self._title_bar = QWidget()
-        title_layout = QHBoxLayout(self._title_bar)
-        title_layout.setContentsMargins(0, 0, 0, 0)
-        title_layout.setSpacing(SPACING["control"])
-
-        self._brand_mark = QLabel()
-        self._brand_mark.setObjectName("brandMark")
-        self._brand_mark.setFixedSize(46, 32)
-        self._brand_mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._brand_mark.setPixmap(self._brand_pixmap.scaled(
-            44, 30,
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        ))
-        self._brand_mark.setToolTip("Ragbaar")
-        self._brand = QLabel("RAGBAAR")
-        self._brand.setObjectName("brand")
-        self._subtitle = QLabel("HCI")
-        self._subtitle.setObjectName("subtitle")
-        title_layout.addWidget(self._brand_mark)
-        title_layout.addWidget(self._brand)
-        title_layout.addWidget(self._subtitle)
-        title_layout.addStretch(1)
-
-        self._collapse_button = self._make_control_button("−", "Collapse overlay")
-        self._collapse_button.clicked.connect(self._collapse)
-        self._close_button = self._make_control_button("×", "Close RagbaarHCI")
-        self._close_button.setObjectName("closeButton")
-        self._close_button.clicked.connect(self.close)
-        title_layout.addWidget(self._collapse_button)
-        title_layout.addWidget(self._close_button)
-        surface_layout.addWidget(self._title_bar)
-        self._tagline = QLabel("A soundscape shaped by your flow")
-        self._tagline.setObjectName("tagline")
-        surface_layout.addWidget(self._tagline)
-
-        self._details = QWidget()
-        details_layout = QVBoxLayout(self._details)
-        details_layout.setContentsMargins(0, 0, 0, 0)
-        details_layout.setSpacing(8)
-
-        self._status_row = QHBoxLayout()
-        self._status_row.setSpacing(8)
-        self._status_dot = QLabel("●")
-        self._status_dot.setObjectName("statusDot")
-        self._status_text = QLabel("Paused")
-        self._status_text.setObjectName("statusText")
-        self._status_row.addWidget(self._status_dot)
-        self._status_row.addWidget(self._status_text)
-        self._status_row.addStretch(1)
-        details_layout.addLayout(self._status_row)
-
-        self._control_panel = QFrame()
-        self._control_panel.setObjectName("controlPanel")
-        control_layout = QVBoxLayout(self._control_panel)
-        control_layout.setContentsMargins(14, 10, 14, 10)
-        control_layout.setSpacing(SPACING["control"])
-
-        tempo_row = QHBoxLayout()
-        tempo_row.setSpacing(SPACING["control"])
-        tempo_heading = QLabel("TEMPO")
-        tempo_heading.setObjectName("eyebrow")
-        tempo_heading.setFixedWidth(52)
-        self._tempo_slider = QSlider(Qt.Orientation.Horizontal)
-        self._tempo_slider.setRange(
-            MusicPlayback.minimum_tempo_bpm,
-            MusicPlayback.maximum_tempo_bpm,
-        )
-        self._tempo_slider.setValue(MusicPlayback.default_tempo_bpm)
-        self._tempo_slider.setSingleStep(1)
-        self._tempo_slider.setPageStep(5)
-        self._tempo_slider.setTickInterval(20)
-        self._tempo_slider.setTickPosition(QSlider.TickPosition.TicksBelow)
-        self._tempo_slider.setAccessibleName("Tempo in beats per minute")
-        self._tempo_slider.setToolTip("Adjust the generated music tempo")
-        self._tempo_slider.valueChanged.connect(self._update_tempo_label)
-        self._tempo_slider.valueChanged.connect(self.tempo_requested)
-        self._tempo_value = QLabel(f"{MusicPlayback.default_tempo_bpm} BPM")
-        self._tempo_value.setObjectName("controlValue")
-        self._tempo_value.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        tempo_row.addWidget(tempo_heading)
-        tempo_row.addWidget(self._tempo_slider, 1)
-        tempo_row.addWidget(self._tempo_value)
-        control_layout.addLayout(tempo_row)
-
-        separator = QFrame(self._control_panel)
-        separator.setObjectName("controlSeparator")
-        separator.setFrameShape(QFrame.Shape.HLine)
-        separator.setFixedHeight(1)
-        control_layout.addWidget(separator)
-
-        volume_row = QHBoxLayout()
-        volume_row.setSpacing(SPACING["control"])
-        volume_heading = QLabel("VOLUME")
-        volume_heading.setObjectName("eyebrow")
-        volume_heading.setFixedWidth(52)
+        self._volume_capsule = QFrame(self._controls)
+        self._volume_capsule.setObjectName("volumeCapsule")
+        self._volume_layout = QHBoxLayout(self._volume_capsule)
+        self._volume_layout.setContentsMargins(9, 7, 9, 7)
+        self._volume_layout.setSpacing(7)
+        self._volume_icon = QLabel("◖")
+        self._volume_icon.setObjectName("volumeIcon")
+        self._volume_icon.setAccessibleName("Playback volume")
         self._volume_slider = QSlider(Qt.Orientation.Horizontal)
         self._volume_slider.setRange(0, 100)
         self._volume_slider.setValue(100)
         self._volume_slider.setSingleStep(1)
         self._volume_slider.setPageStep(5)
         self._volume_slider.setAccessibleName("RagbaarHCI output volume")
-        self._volume_slider.setToolTip("Adjust RagbaarHCI playback volume")
+        self._volume_slider.setToolTip("Adjust Ragbaar playback volume")
         self._volume_slider.valueChanged.connect(self._update_volume_label)
         self._volume_slider.valueChanged.connect(self.volume_requested)
         self._volume_value = QLabel("100%")
-        self._volume_value.setObjectName("controlValue")
-        self._volume_value.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        volume_row.addWidget(volume_heading)
-        volume_row.addWidget(self._volume_slider, 1)
-        volume_row.addWidget(self._volume_value)
-        control_layout.addLayout(volume_row)
-        surface_layout.addWidget(self._control_panel)
+        self._volume_value.setObjectName("volumeValue")
+        self._volume_value.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._volume_layout.addWidget(self._volume_icon)
+        self._volume_layout.addWidget(self._volume_slider, 1)
+        self._volume_layout.addWidget(self._volume_value)
 
-        self._event_card = QFrame()
-        self._event_card.setObjectName("eventCard")
-        event_layout = QVBoxLayout(self._event_card)
-        event_layout.setContentsMargins(13, 10, 13, 11)
-        event_layout.setSpacing(5)
-        triggers_heading = QLabel("ACTIVE TRIGGERS")
-        triggers_heading.setObjectName("eyebrow")
-        self._event_text = QLabel("No active triggers")
-        self._event_text.setObjectName("eventText")
-        self._event_text.setWordWrap(True)
-        event_layout.addWidget(triggers_heading)
-        event_layout.addWidget(self._event_text)
-        details_layout.addWidget(self._event_card)
-        self._privacy = QLabel("Key IDs only · no typed text stored")
-        self._privacy.setObjectName("privacy")
-        details_layout.addWidget(self._privacy)
-        surface_layout.addWidget(self._details)
-        self._details.hide()
-
-        footer = QHBoxLayout()
-        footer.setSpacing(SPACING["tight"])
-        self._more_button = QPushButton("⌄ More")
-        self._more_button.setObjectName("moreButton")
-        self._more_button.setToolTip("Show status and active triggers")
-        self._more_button.clicked.connect(self._toggle_details)
-        self._more_button.setFixedWidth(72)
-        footer.addWidget(self._more_button)
-        sound_heading = QLabel("SOUND")
-        sound_heading.setObjectName("eyebrow")
-        footer.addWidget(sound_heading)
-        self._instrument_selector = QComboBox()
-        self._instrument_selector.setObjectName("instrumentSelector")
-        self._instrument_selector.setFixedWidth(126)
-        self._instrument_selector.setAccessibleName("Generated instrument")
-        self._instrument_selector.setToolTip("Choose the sound used for generated notes")
-        for name, _engine_index, _preset in MusicPlayback.instrument_options:
-            self._instrument_selector.addItem(name)
-        self._instrument_selector.currentIndexChanged.connect(self.instrument_requested)
-        footer.addWidget(self._instrument_selector)
-        footer.addStretch(1)
-        self._toggle_button = QPushButton("Start listening")
-        self._toggle_button.setObjectName("toggleButton")
+        self._toggle_button = self._make_icon_button("▶", "Start listening")
         self._toggle_button.clicked.connect(self._toggle_listening)
-        footer.addWidget(self._toggle_button)
-        surface_layout.addLayout(footer)
+        self._settings_button = self._make_icon_button("⚙", "Open tempo, instrument and status settings")
+        self._settings_button.clicked.connect(self._toggle_settings)
+        self._close_button = self._make_icon_button("×", "Close Ragbaar")
+        self._close_button.setObjectName("closeButton")
+        self._close_button.clicked.connect(self.close)
+        self._controls_layout.addWidget(self._volume_capsule)
+        self._controls_layout.addWidget(self._toggle_button)
+        self._controls_layout.addWidget(self._settings_button)
+        self._controls_layout.addWidget(self._close_button)
+        self._controls.hide()
 
-        self._collapsed = QWidget(self)
-        self._collapsed.setObjectName("collapsed")
-        compact_layout = QHBoxLayout(self._collapsed)
-        compact_layout.setContentsMargins(10, 8, 10, 8)
-        compact_layout.setSpacing(SPACING["tight"])
-        self._compact_mark = QLabel()
-        self._compact_mark.setObjectName("compactMark")
-        self._compact_mark.setFixedSize(42, 30)
-        self._compact_mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._compact_mark.setPixmap(self._brand_pixmap.scaled(
-            40, 28,
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        ))
-        self._compact_mark.setToolTip("RagbaarHCI")
-        self._compact_dot = QLabel("●")
-        self._compact_dot.setObjectName("compactDot")
-        compact_layout.addWidget(self._compact_mark)
-        compact_layout.addWidget(self._compact_dot)
-        self._expand_button = QPushButton("↗")
-        self._expand_button.setObjectName("expandButton")
-        self._expand_button.setToolTip("Expand overlay")
-        self._expand_button.clicked.connect(self._expand)
-        compact_layout.addWidget(self._expand_button)
-        self._collapsed.hide()
+        self._root.addWidget(self._orb)
+        self._root.addWidget(self._controls)
+
+        self._controls_opacity = QGraphicsOpacityEffect(self._controls)
+        self._controls_opacity.setOpacity(0.0)
+        self._controls.setGraphicsEffect(self._controls_opacity)
+        self._controls_animation = QPropertyAnimation(self._controls_opacity, b"opacity", self)
+        self._controls_animation.setDuration(190)
+        self._controls_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._snap_animation = QPropertyAnimation(self, b"pos", self)
+        self._snap_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+        self._settings = _SettingsWindow(self)
+        self._settings.installEventFilter(self)
+        self._drag_targets = (self._orb,)
 
     @staticmethod
-    def _make_control_button(text: str, tooltip: str) -> QPushButton:
+    def _make_icon_button(text: str, tooltip: str) -> QPushButton:
         button = QPushButton(text)
-        button.setObjectName("windowControl")
-        button.setFixedSize(30, 30)
+        button.setObjectName("dockButton")
+        button.setFixedSize(50, 50)
         button.setToolTip(tooltip)
+        button.setAccessibleName(tooltip)
+        button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         return button
 
     def _apply_style(self) -> None:
         self.setStyleSheet(stylesheet())
+        self._settings.setStyleSheet(stylesheet())
 
-    def _install_drag_targets(self) -> None:
-        self._drag_targets = (
-            self._title_bar,
-            self._brand_mark,
-            self._brand,
-            self._subtitle,
-            self._tagline,
-            self._collapsed,
-            self._compact_mark,
-            self._compact_dot,
+    def _layout_for_edge(self) -> None:
+        vertical_dock = self._edge in ("top", "bottom")
+        self._root.setDirection(
+            QBoxLayout.Direction.TopToBottom if vertical_dock
+            else QBoxLayout.Direction.LeftToRight
         )
-        for widget in self._drag_targets:
-            widget.installEventFilter(self)
+        self._root.removeWidget(self._orb)
+        self._root.removeWidget(self._controls)
+        self._controls_layout.setDirection(
+            QBoxLayout.Direction.RightToLeft if self._edge == "right"
+            else QBoxLayout.Direction.LeftToRight
+        )
+        if self._edge in ("left", "right"):
+            self._volume_layout.setDirection(QBoxLayout.Direction.TopToBottom)
+            self._volume_capsule.setFixedSize(56, 132)
+            self._volume_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self._volume_slider.setOrientation(Qt.Orientation.Vertical)
+            self._volume_slider.setFixedHeight(70)
+            self._volume_value.setMinimumWidth(38)
+            self._volume_value.setText(f"{self._volume_slider.value()}%")
+            if self._edge == "left":
+                self._root.addWidget(self._orb, 0, Qt.AlignmentFlag.AlignVCenter)
+                self._root.addWidget(self._controls, 0, Qt.AlignmentFlag.AlignVCenter)
+            else:
+                self._root.addWidget(self._controls, 0, Qt.AlignmentFlag.AlignVCenter)
+                self._root.addWidget(self._orb, 0, Qt.AlignmentFlag.AlignVCenter)
+        else:
+            self._volume_layout.setDirection(QBoxLayout.Direction.LeftToRight)
+            self._volume_capsule.setFixedSize(150, 50)
+            self._volume_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self._volume_slider.setOrientation(Qt.Orientation.Horizontal)
+            self._volume_slider.setFixedHeight(24)
+            self._volume_value.setMinimumWidth(38)
+            if self._edge == "top":
+                self._root.addWidget(self._orb, 0, Qt.AlignmentFlag.AlignHCenter)
+                self._root.addWidget(self._controls, 0, Qt.AlignmentFlag.AlignHCenter)
+            else:
+                self._root.addWidget(self._controls, 0, Qt.AlignmentFlag.AlignHCenter)
+                self._root.addWidget(self._orb, 0, Qt.AlignmentFlag.AlignHCenter)
+        self._orb.edge = self._edge
+        self._orb.update()
+        self._controls.setVisible(self._expanded)
+        self._root.invalidate()
+        self._root.activate()
+
+    def enterEvent(self, event) -> None:
+        self._leave_timer.stop()
+        self._expand()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._leave_timer.start()
+        super().leaveEvent(event)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
-        if watched in self._drag_targets:
+        if watched is self._settings and event.type() == QEvent.Type.Enter:
+            self._leave_timer.stop()
+        elif watched is self._settings and event.type() == QEvent.Type.Leave:
+            self._leave_timer.start()
+        if watched is self._orb:
             if event.type() == QEvent.Type.MouseButtonPress:
                 mouse_event = event
                 if isinstance(mouse_event, QMouseEvent) and mouse_event.button() == Qt.MouseButton.LeftButton:
                     self._drag_offset = mouse_event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+                    self._drag_start = mouse_event.globalPosition().toPoint()
+                    self._orb.setCursor(Qt.CursorShape.ClosedHandCursor)
                     return True
             elif event.type() == QEvent.Type.MouseMove and self._drag_offset is not None:
                 mouse_event = event
                 if isinstance(mouse_event, QMouseEvent) and mouse_event.buttons() & Qt.MouseButton.LeftButton:
                     self.move(mouse_event.globalPosition().toPoint() - self._drag_offset)
                     return True
-            elif event.type() == QEvent.Type.MouseButtonRelease:
+            elif event.type() == QEvent.Type.MouseButtonRelease and self._drag_offset is not None:
+                mouse_event = event
+                point = mouse_event.globalPosition().toPoint()
+                moved = self._drag_start is not None and (point - self._drag_start).manhattanLength() > 5
                 self._drag_offset = None
+                self._drag_start = None
+                self._orb.setCursor(Qt.CursorShape.OpenHandCursor)
+                if moved:
+                    self._snap_to_nearest_edge(point)
+                return True
         return super().eventFilter(watched, event)
+
+    def _available_geometry(self):
+        screen = QApplication.screenAt(self.frameGeometry().center()) or QApplication.primaryScreen()
+        return screen.availableGeometry()
+
+    def _position_collapsed(self, initial: bool = False) -> None:
+        self._expanded = False
+        self._controls.hide()
+        self._resize_layout()
+        screen = QApplication.primaryScreen().availableGeometry()
+        if initial:
+            self.move(screen.left(), screen.center().y() - self.ORB_SIZE // 2)
+        else:
+            self._place_at_edge(screen)
+
+    def _edge_position(self, screen) -> QPoint:
+        if self._edge == "left":
+            return QPoint(screen.left(), max(screen.top(), min(self.y(), screen.bottom() - self.height() + 1)))
+        if self._edge == "right":
+            return QPoint(screen.right() - self.width() + 1,
+                          max(screen.top(), min(self.y(), screen.bottom() - self.height() + 1)))
+        if self._edge == "top":
+            return QPoint(max(screen.left(), min(self.x(), screen.right() - self.width() + 1)), screen.top())
+        return QPoint(max(screen.left(), min(self.x(), screen.right() - self.width() + 1)),
+                      screen.bottom() - self.height() + 1)
+
+    def _place_at_edge(self, screen) -> None:
+        self.move(self._edge_position(screen))
+
+    def _resize_layout(self) -> None:
+        self._root.invalidate()
+        self._root.activate()
+        self.adjustSize()
+
+    def _expand(self) -> None:
+        if self._shutdown_requested or self._expanded:
+            return
+        self._leave_timer.stop()
+        self._expanded = True
+        self._layout_for_edge()
+        self._controls.show()
+        self._resize_layout()
+        screen = self._available_geometry()
+        self._place_at_edge(screen)
+        self._controls_animation.stop()
+        self._controls_animation.setStartValue(self._controls_opacity.opacity())
+        self._controls_animation.setEndValue(1.0)
+        self._controls_animation.start()
+
+    def _collapse(self) -> None:
+        if not self._expanded or self._settings.isVisible():
+            return
+        self._expanded = False
+        self._controls_animation.stop()
+        self._controls_animation.setStartValue(self._controls_opacity.opacity())
+        self._controls_animation.setEndValue(0.0)
+        self._controls_animation.start()
+        QTimer.singleShot(195, self._finish_collapse)
+
+    def _finish_collapse(self) -> None:
+        if self._expanded:
+            return
+        self._controls.hide()
+        self._position_collapsed()
+
+    def _snap_to_nearest_edge(self, global_point: QPoint) -> None:
+        screen = QApplication.screenAt(global_point) or QApplication.primaryScreen()
+        bounds = screen.availableGeometry()
+        distances = {
+            "left": abs(global_point.x() - bounds.left()),
+            "right": abs(bounds.right() - global_point.x()),
+            "top": abs(global_point.y() - bounds.top()),
+            "bottom": abs(bounds.bottom() - global_point.y()),
+        }
+        self._edge = min(distances, key=lambda edge: distances[edge])
+        self._expanded = False
+        self._controls.hide()
+        self._layout_for_edge()
+        self._resize_layout()
+        target = self._edge_position(bounds)
+        start = self.pos()
+        distance = (target - start).manhattanLength()
+        self._snap_animation.stop()
+        self._snap_animation.setDuration(max(180, min(420, int(distance * 1.4))))
+        self._snap_animation.setStartValue(start)
+        self._snap_animation.setEndValue(target)
+        self._snap_animation.start()
 
     @Slot()
     def _toggle_listening(self) -> None:
         if self._listening_requested:
             self._listening_requested = False
-            self._toggle_button.setText("Pausing…")
+            self._toggle_button.setText("Ⅱ")
             self._toggle_button.setEnabled(False)
+            self._toggle_button.setToolTip("Pausing listening…")
             self.stop_requested.emit()
         else:
             self._listening_requested = True
-            self._toggle_button.setText("Starting…")
+            self._toggle_button.setText("…")
             self._toggle_button.setEnabled(False)
+            self._toggle_button.setToolTip("Starting listening…")
             self.start_requested.emit()
 
-    @Slot(int)
-    def _update_tempo_label(self, bpm: int) -> None:
-        self._tempo_value.setText(f"{bpm} BPM")
+    @Slot()
+    def _toggle_settings(self) -> None:
+        if self._settings.isVisible():
+            self._settings.hide()
+            return
+        self._settings.adjustSize()
+        bounds = self._available_geometry()
+        frame = self.frameGeometry()
+        if self._edge in ("left", "right"):
+            x = frame.right() + self.EDGE_GAP if self._edge == "left" else frame.left() - self._settings.width() - self.EDGE_GAP
+            y = max(bounds.top(), min(frame.center().y() - self._settings.height() // 2,
+                                      bounds.bottom() - self._settings.height() + 1))
+        else:
+            x = max(bounds.left(), min(frame.center().x() - self._settings.width() // 2,
+                                       bounds.right() - self._settings.width() + 1))
+            y = frame.bottom() + self.EDGE_GAP if self._edge == "top" else frame.top() - self._settings.height() - self.EDGE_GAP
+        x = max(bounds.left(), min(x, bounds.right() - self._settings.width() + 1))
+        y = max(bounds.top(), min(y, bounds.bottom() - self._settings.height() + 1))
+        self._settings.move(x, y)
+        self._settings.show()
+        self._settings.raise_()
+        self._leave_timer.stop()
 
     @Slot(int)
     def _update_volume_label(self, percent: int) -> None:
@@ -472,16 +633,15 @@ class RagbaarWindow(QWidget):
     def _set_status(self, message: str, listening: bool) -> None:
         self._listening = listening
         self._listening_requested = listening
+        self._toggle_button.setEnabled(True)
+        self._toggle_button.setText("Ⅱ" if listening else "▶")
+        self._toggle_button.setToolTip("Pause listening" if listening else "Start listening")
+        self._toggle_button.setAccessibleName(self._toggle_button.toolTip())
+        self._settings.status_text.setText(message)
         if not listening:
             self._active_triggers.clear()
             self._trigger_expirations.clear()
             self._render_active_triggers()
-        self._status_text.setText(message)
-        active_color = COLORS["accent"] if listening else COLORS["status_idle"]
-        self._status_dot.setStyleSheet(f"color: {active_color};")
-        self._compact_dot.setStyleSheet(f"color: {active_color};")
-        self._toggle_button.setEnabled(True)
-        self._toggle_button.setText("Pause listening" if listening else "Start listening")
 
     @Slot(str, str, str, str)
     def _show_event(self, summary: str, identifier: str, action: str, event_class: str) -> None:
@@ -491,7 +651,7 @@ class RagbaarWindow(QWidget):
         if action == "release":
             self._active_triggers.pop(identifier, None)
             self._trigger_expirations.pop(identifier, None)
-        elif action == "onset" or action == "pulse":
+        elif action in ("onset", "pulse"):
             if event_class.startswith("mousemove_"):
                 label = f"Mouse {event_class.removeprefix('mousemove_')}"
             elif event_class.startswith("scroll_"):
@@ -521,40 +681,7 @@ class RagbaarWindow(QWidget):
 
     def _render_active_triggers(self) -> None:
         labels = list(dict.fromkeys(self._active_triggers.values()))
-        self._event_text.setText(" · ".join(labels) if labels else "No active triggers")
-
-    @Slot()
-    def _toggle_details(self) -> None:
-        self._details_expanded = not self._details_expanded
-        self._details.setVisible(self._details_expanded)
-        self._more_button.setText("^ Less" if self._details_expanded else "⌄ More")
-        self._more_button.setToolTip(
-            "Hide status and active triggers"
-            if self._details_expanded
-            else "Show status and active triggers"
-        )
-        self._surface.layout().invalidate()
-        self._surface.layout().activate()
-        self.layout().invalidate()
-        self.layout().activate()
-        if self._surface.isVisible():
-            height = 360 if self._details_expanded else 250
-            self.setFixedSize(420, height)
-            self._surface.setGeometry(self.rect())
-
-    @Slot()
-    def _collapse(self) -> None:
-        self._surface.hide()
-        self.setFixedSize(118, 64)
-        self._collapsed.setGeometry(self.rect())
-        self._collapsed.show()
-        self._collapsed.raise_()
-
-    @Slot()
-    def _expand(self) -> None:
-        self._collapsed.hide()
-        self.setFixedSize(420, 360 if self._details_expanded else 250)
-        self._surface.show()
+        self._settings.trigger_text.setText(" · ".join(labels) if labels else "No active triggers")
 
     @Slot()
     def _finish_close(self) -> None:

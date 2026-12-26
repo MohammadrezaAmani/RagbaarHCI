@@ -71,12 +71,28 @@ def stylesheet() -> str:
             font-weight: 700;
             min-width: 56px;
         }}
+        QLabel#volumeValue {{
+            color: {color['text_primary']};
+            font-size: 10px;
+            font-weight: 700;
+            min-width: 38px;
+        }}
         QLabel#eventText {{ color: {color['text_primary']}; font-size: 12px; font-weight: 600; }}
         QLabel#privacy {{ color: {color['text_muted']}; font-size: 10px; }}
         QFrame#controlPanel {{
             background: {color['panel']};
             border: 1px solid {color['border_soft']};
             border-radius: {radius['panel']}px;
+        }}
+        QFrame#volumeCapsule {{
+            background: rgba(22, 29, 40, 238);
+            border: 1px solid rgba(167, 189, 215, 68);
+            border-radius: 25px;
+        }}
+        QLabel#volumeIcon {{
+            color: {color['text_secondary']};
+            font-size: 17px;
+            font-weight: 700;
         }}
         QFrame#controlSeparator {{ color: {color['border']}; max-height: 1px; }}
         QFrame#eventCard {{
@@ -97,7 +113,38 @@ def stylesheet() -> str:
         }}
         QPushButton#windowControl:pressed {{ background: {color['surface_pressed']}; }}
         QPushButton#windowControl:focus {{ border: 1px solid {color['focus']}; }}
+        QPushButton#dockButton {{
+            background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+                stop:0 rgba(49, 61, 78, 230), stop:0.55 rgba(23, 30, 41, 245),
+                stop:1 rgba(13, 18, 26, 250));
+            border: 1px solid rgba(175, 198, 224, 72);
+            border-radius: 25px;
+            color: {color['text_primary']};
+            font-size: 19px;
+            font-weight: 600;
+        }}
+        QPushButton#dockButton:hover {{
+            background: rgba(76, 93, 115, 238);
+            border-color: rgba(200, 221, 244, 125);
+        }}
+        QPushButton#dockButton:pressed {{ background: rgba(106, 127, 150, 235); }}
+        QPushButton#dockButton:focus {{ border: 2px solid {color['focus']}; }}
         QPushButton#closeButton:hover {{ background: {color['danger_hover']}; color: white; }}
+        QFrame#volumeCapsule QSlider::groove:vertical {{
+            background: #35404d; width: 4px; border-radius: 2px;
+        }}
+        QFrame#volumeCapsule QSlider::sub-page:vertical {{
+            background: {color['accent']}; border-radius: 2px;
+        }}
+        QFrame#volumeCapsule QSlider::add-page:vertical {{
+            background: #29323e; border-radius: 2px;
+        }}
+        QFrame#volumeCapsule QSlider::handle:vertical {{
+            background: {color['accent']}; border: 2px solid {color['panel']};
+            width: 13px; height: 13px; margin: 0 -6px; border-radius: 7px;
+        }}
+        QFrame#volumeCapsule QSlider::handle:vertical:hover {{ background: {color['accent_hover']}; }}
+        QFrame#volumeCapsule QSlider::handle:vertical:pressed {{ background: white; }}
         QPushButton#toggleButton {{
             background: {color['accent']};
             border: 1px solid {color['accent']};
@@ -170,4 +217,11 @@ def stylesheet() -> str:
         QSlider::handle:horizontal:hover {{ background: {color['accent_hover']}; }}
         QSlider::handle:horizontal:pressed {{ background: white; }}
         QSlider::handle:horizontal:focus {{ border-color: {color['focus']}; }}
+        QSlider::groove:vertical {{ background: #35404d; width: 4px; border-radius: 2px; }}
+        QSlider::sub-page:vertical {{ background: {color['accent']}; border-radius: 2px; }}
+        QSlider::add-page:vertical {{ background: #29323e; border-radius: 2px; }}
+        QSlider::handle:vertical {{
+            background: {color['accent']}; border: 2px solid {color['panel']};
+            width: 13px; height: 13px; margin: 0 -6px; border-radius: 7px;
+        }}
     """
