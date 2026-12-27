@@ -14,6 +14,10 @@ a = Analysis(
     noarchive=False,
     optimize=0,
 )
+a.binaries = [
+    entry for entry in a.binaries
+    if entry[0].replace('/', '\\').lower() != 'pyside6\\opengl32sw.dll'
+]
 pyz = PYZ(a.pure)
 
 exe = EXE(

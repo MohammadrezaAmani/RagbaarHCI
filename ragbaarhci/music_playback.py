@@ -243,6 +243,126 @@ class JuceAudioBridge:
             self._handle = None
 
 
+class JuceMidiOutputBridge:
+    """Route playback to one JUCE-enumerated external MIDI output."""
+
+    is_external_midi_output = True
+
+    @staticmethod
+    def _library_path() -> Path:
+        project_root = Path(__file__).resolve().parents[1]
+        candidates = (
+            project_root / "audio" / "build-msvc" / "Release" / "RagbaarAudioBridge.dll",
+            project_root / "audio" / "build-msvc" / "Debug" / "RagbaarAudioBridge.dll",
+        )
+        library_path = next((path for path in candidates if path.is_file()), None)
+        if library_path is None:
+            raise RuntimeError("The JUCE MIDI bridge is not built")
+        return library_path
+
+    @staticmethod
+    def available_devices() -> list[tuple[str, str]]:
+        library = ctypes.CDLL(str(JuceMidiOutputBridge._library_path()))
+        try:
+            library.ragbaar_midi_output_device_count.restype = ctypes.c_int
+            library.ragbaar_midi_output_device_info.argtypes = [
+                ctypes.c_int,
+                ctypes.POINTER(ctypes.c_char),
+                ctypes.c_int,
+                ctypes.POINTER(ctypes.c_char),
+                ctypes.c_int,
+            ]
+            library.ragbaar_midi_output_device_info.restype = ctypes.c_int
+            count = library.ragbaar_midi_output_device_count()
+        except AttributeError as error:
+            raise RuntimeError(
+                "MIDI output support is missing from the audio bridge; rebuild the bridge"
+            ) from error
+
+        devices: list[tuple[str, str]] = []
+        for index in range(count):
+            identifier = ctypes.create_string_buffer(1024)
+            name = ctypes.create_string_buffer(1024)
+            if not library.ragbaar_midi_output_device_info(
+                index, identifier, len(identifier), name, len(name),
+            ):
+                continue
+            devices.append((
+                name.value.decode("utf-8", errors="replace"),
+                identifier.value.decode("utf-8", errors="replace"),
+            ))
+        return devices
+
+    def __init__(self, device_identifier: str) -> None:
+        self._library = ctypes.CDLL(str(self._library_path()))
+        self._library.ragbaar_midi_output_open.argtypes = [ctypes.c_char_p]
+        self._library.ragbaar_midi_output_open.restype = ctypes.c_void_p
+        self._library.ragbaar_midi_output_close.argtypes = [ctypes.c_void_p]
+        self._library.ragbaar_midi_output_note_on.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_float,
+        ]
+        self._library.ragbaar_midi_output_note_on.restype = ctypes.c_int
+        self._library.ragbaar_midi_output_note_off.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
+        ]
+        self._library.ragbaar_midi_output_note_off.restype = ctypes.c_int
+        self._library.ragbaar_midi_output_program_change.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
+        ]
+        self._library.ragbaar_midi_output_program_change.restype = ctypes.c_int
+        self._library.ragbaar_midi_output_all_notes_off.argtypes = [ctypes.c_void_p]
+        self._library.ragbaar_midi_output_set_volume.argtypes = [
+            ctypes.c_void_p, ctypes.c_float,
+        ]
+        self._library.ragbaar_midi_output_set_volume.restype = ctypes.c_int
+        self._handle = self._library.ragbaar_midi_output_open(
+            device_identifier.encode("utf-8"),
+        )
+        if not self._handle:
+            raise RuntimeError(f"Could not open MIDI output: {device_identifier}")
+
+    def note_on(self, channel: int, note: int, velocity: float) -> bool:
+        return bool(self._library.ragbaar_midi_output_note_on(
+            self._handle, channel, note, velocity,
+        ))
+
+    def note_off(self, channel: int, note: int) -> bool:
+        return bool(self._library.ragbaar_midi_output_note_off(
+            self._handle, channel, note,
+        ))
+
+    def all_notes_off(self) -> None:
+        if self._handle:
+            self._library.ragbaar_midi_output_all_notes_off(self._handle)
+
+    def select_instrument(self, index: int) -> bool:
+        return True
+
+    def select_instrument_for_channel(self, channel: int, index: int) -> bool:
+        return 1 <= channel <= 16 and index >= 0
+
+    def select_soundfont_preset(self, preset: int) -> bool:
+        return self.select_soundfont_preset_for_channel(1, preset)
+
+    def select_soundfont_preset_for_channel(self, channel: int, preset: int) -> bool:
+        return bool(self._library.ragbaar_midi_output_program_change(
+            self._handle, channel, preset,
+        ))
+
+    def set_master_volume(self, volume: float) -> bool:
+        return bool(self._library.ragbaar_midi_output_set_volume(
+            self._handle, max(0.0, min(1.0, volume)),
+        ))
+
+    def set_reverb_mix(self, wet_mix: float) -> bool:
+        return True
+
+    def close(self) -> None:
+        if self._handle:
+            self._library.ragbaar_midi_output_close(self._handle)
+            self._handle = None
+
+
 class MusicPlayback:
     """Consume captured event summaries away from both the Qt and audio threads."""
 
@@ -282,6 +402,9 @@ class MusicPlayback:
         self._tempo_lock = threading.Lock()
         self._instrument_lock = threading.Lock()
         self._volume_lock = threading.Lock()
+        self._output_lock = threading.Lock()
+        self._output_mode = "internal"
+        self._midi_output_identifier = ""
         self._tempo_bpm = self.default_tempo_bpm
         self._trigger_assignments = dict(self.default_trigger_assignments)
         self._volume_percent = 100
@@ -344,6 +467,18 @@ class MusicPlayback:
         volume = max(0, min(100, int(percent)))
         with self._volume_lock:
             self._volume_percent = volume
+
+    @property
+    def output_destination(self) -> tuple[str, str]:
+        with self._output_lock:
+            return self._output_mode, self._midi_output_identifier
+
+    def set_output_destination(self, mode: str, device_identifier: str = "") -> None:
+        if mode not in {"internal", "external"}:
+            raise ValueError(f"Unsupported audio output mode: {mode}")
+        with self._output_lock:
+            self._output_mode = mode
+            self._midi_output_identifier = device_identifier.strip()
 
     @classmethod
     def _clock_interval(cls, bpm: int) -> float:
@@ -424,13 +559,21 @@ class MusicPlayback:
     def _run(self) -> None:
         audio = None
         try:
-            self._report_status("Loading Pop909 and instrument sounds")
+            self._report_status("Loading Pop909 and audio output")
             assets_dir = Path(__file__).resolve().parent / "assets" / "music"
             audio_assets = Path(__file__).resolve().parent / "assets" / "audio"
             piano_soundfont = audio_assets / "FreePats-Upright-Piano-KW.sf2"
             general_midi_soundfont = audio_assets / "TimGM6mb.sf2"
             generator = Pop909Generator(assets_dir)
-            audio = JuceAudioBridge(piano_soundfont, general_midi_soundfont)
+            with self._output_lock:
+                output_mode = self._output_mode
+                midi_output_identifier = self._midi_output_identifier
+            if output_mode == "external":
+                if not midi_output_identifier:
+                    raise RuntimeError("Select an external MIDI output in Settings")
+                audio = JuceMidiOutputBridge(midi_output_identifier)
+            else:
+                audio = JuceAudioBridge(piano_soundfont, general_midi_soundfont)
             self._ready_event.set()
             self._report_status("Pop909 instruments ready")
             self._play_events(generator, audio)
@@ -442,7 +585,11 @@ class MusicPlayback:
                 audio.all_notes_off()
                 audio.close()
 
-    def _play_events(self, generator: Pop909Generator, audio: JuceAudioBridge) -> None:
+    def _play_events(
+        self,
+        generator: Pop909Generator,
+        audio: JuceAudioBridge | JuceMidiOutputBridge,
+    ) -> None:
         active_notes: dict[str, tuple[int, int]] = {}
         scheduled_offs: list[tuple[float, int, int, str | None]] = []
         scroll_deadlines: dict[str, float] = {}
@@ -723,11 +870,16 @@ class MusicPlayback:
         self._accompaniment_notes = set()
 
     @staticmethod
-    def _apply_instrument(audio: JuceAudioBridge, selection: int) -> bool:
+    def _apply_instrument(
+        audio: JuceAudioBridge | JuceMidiOutputBridge,
+        selection: int,
+    ) -> bool:
         _name, engine_index, preset = MusicPlayback.instrument_options[selection]
         channel = selection + 1
         if not audio.select_instrument_for_channel(channel, engine_index):
             return False
+        if preset is None and getattr(audio, "is_external_midi_output", False):
+            preset = 0
         return preset is None or audio.select_soundfont_preset_for_channel(channel, preset)
 
     @classmethod

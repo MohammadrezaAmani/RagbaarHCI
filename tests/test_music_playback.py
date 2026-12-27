@@ -127,6 +127,15 @@ class MusicPlaybackTests(unittest.TestCase):
         playback.set_volume(101)
         self.assertEqual(playback.volume_percent, 100)
 
+    def test_output_destination_defaults_internal_and_stores_midi_device(self) -> None:
+        playback = MusicPlayback()
+        self.assertEqual(playback.output_destination, ("internal", ""))
+
+        playback.set_output_destination("external", " virtual-port ")
+        self.assertEqual(playback.output_destination, ("external", "virtual-port"))
+        with self.assertRaises(ValueError):
+            playback.set_output_destination("unsupported", "")
+
     def test_trigger_assignments_can_be_changed_or_cleared(self) -> None:
         playback = MusicPlayback()
         playback.set_trigger_assignment("mouse_move", 3)

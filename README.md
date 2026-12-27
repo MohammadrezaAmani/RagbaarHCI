@@ -52,7 +52,9 @@ only while playback is paused. Bass notes are voiced one octave lower; pad and v
 accompaniment are reduced to avoid a crowded arrangement. Melody velocity is
 boosted while accompaniment remains softer. New triggers guide the melody while
 accompaniment continues. The play control remains gray during model and audio
-startup, then changes to pause once generation is ready. Mouse movement is sampled at
+startup, then changes to pause once generation is ready. Settings can route sound
+to the internal engine or an installed physical/virtual MIDI output; choose MIDI
+devices while paused. Mouse movement is sampled at
 80 ms, ignores under-18 px jitter, groups motion into eight directions, and only
 re-triggers after a confirmed turn. Released melody notes sustain for 150 ms;
 scroll notes release after 350 ms without further scroll activity. **Pause

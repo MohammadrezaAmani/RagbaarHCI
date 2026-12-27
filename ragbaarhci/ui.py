@@ -17,13 +17,13 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QDialog, QFrame, QGraphicsDropShadowEffect,
     QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QLabel, QLayout, QLayoutItem,
-    QMenu, QPushButton,
+    QButtonGroup, QComboBox, QMenu, QPushButton, QRadioButton,
     QSlider, QSystemTrayIcon, QToolTip, QVBoxLayout, QWidget,
 )
 
 from ragbaarhci.design_tokens import COLORS, SPACING, stylesheet
 from ragbaarhci.input_capture import CapturedInput, InputCapture
-from ragbaarhci.music_playback import MusicPlayback
+from ragbaarhci.music_playback import JuceMidiOutputBridge, MusicPlayback
 
 
 class CaptureWorker(QObject):
@@ -32,6 +32,7 @@ class CaptureWorker(QObject):
     event_received = Signal(str, str, str, str)
     status_changed = Signal(str, bool)
     shutdown_failed = Signal(str, bool)
+    midi_outputs_changed = Signal(object, str)
     stopped = Signal()
 
     def __init__(self) -> None:
@@ -53,6 +54,19 @@ class CaptureWorker(QObject):
     @Slot(int)
     def set_volume(self, percent: int) -> None:
         self._music.set_volume(percent)
+
+    @Slot(str, str)
+    def set_audio_output(self, mode: str, device_identifier: str) -> None:
+        self._music.set_output_destination(mode, device_identifier)
+
+    @Slot()
+    def list_midi_outputs(self) -> None:
+        try:
+            devices = JuceMidiOutputBridge.available_devices()
+        except Exception as error:
+            self.midi_outputs_changed.emit([], str(error))
+        else:
+            self.midi_outputs_changed.emit(devices, "")
 
     @Slot()
     def start_listening(self) -> None:
@@ -460,12 +474,7 @@ class _SettingsWindow(QDialog):
         layout.addLayout(header)
 
         self.privacy_notice = QLabel(
-            "When started, RagbaarHCI monitors input system-wide, including other apps "
-            "and password fields. Key IDs are held only until release matching; emitted "
-            "events use opaque tokens and coarse activity classes, never typed text. "
-            "Pointer coordinates are used briefly to derive movement direction; only "
-            "direction, click, and scroll categories are emitted. Events stay in memory, "
-            "are not saved or sent over a network, and Stop or Exit ends monitoring."
+            "Typed text is never read or saved. Input stays on your device—not online."
         )
         self.privacy_notice.setObjectName("privacy")
         self.privacy_notice.setWordWrap(True)
@@ -519,6 +528,52 @@ class _SettingsWindow(QDialog):
         layout.addLayout(assignment_section)
         self._render_assignment_cards()
 
+        midi_output_heading = QLabel("CHOOSE MIDI OUTPUT")
+        midi_output_heading.setObjectName("eyebrow")
+        self.internal_output_radio = QRadioButton("RagbaarHCI internal Audio Engine")
+        self.external_output_radio = QRadioButton("External")
+        self.internal_output_radio.setAccessibleName("RagbaarHCI internal Audio Engine")
+        self.external_output_radio.setAccessibleName("External MIDI output")
+        self.output_mode_group = QButtonGroup(self)
+        self.output_mode_group.setExclusive(True)
+        self.output_mode_group.addButton(self.internal_output_radio)
+        self.output_mode_group.addButton(self.external_output_radio)
+        self.internal_output_radio.setChecked(True)
+        output_choices = QHBoxLayout()
+        output_choices.setContentsMargins(0, 0, 0, 0)
+        output_choices.setSpacing(18)
+        output_choices.addWidget(self.internal_output_radio)
+        output_choices.addWidget(self.external_output_radio)
+        output_choices.addStretch(1)
+        self.midi_output_combo = QComboBox()
+        self.midi_output_combo.setObjectName("instrumentSelector")
+        self.midi_output_combo.addItem("Select a MIDI output…", "")
+        self.midi_output_combo.setAccessibleName("External MIDI output device")
+        self.midi_output_combo.setEnabled(False)
+        self.midi_output_status = QLabel("Internal audio engine selected")
+        self.midi_output_status.setObjectName("privacy")
+        output_section = QVBoxLayout()
+        output_section.setContentsMargins(0, 18, 0, 0)
+        output_section.setSpacing(6)
+        output_section.addWidget(midi_output_heading)
+        output_section.addLayout(output_choices)
+        output_section.addWidget(self.midi_output_combo)
+        output_section.addWidget(self.midi_output_status)
+        layout.addLayout(output_section)
+        self.output_mode = "internal"
+        self.midi_output_identifier = ""
+        self._output_controls_enabled = True
+        self._midi_output_count = 0
+        self.internal_output_radio.toggled.connect(
+            lambda checked: checked and self._choose_output_mode("internal")
+        )
+        self.external_output_radio.toggled.connect(
+            lambda checked: checked and self._choose_output_mode("external")
+        )
+        self.midi_output_combo.currentIndexChanged.connect(
+            self._midi_output_selected
+        )
+
         self.status_heading = QLabel("ENGINE STATUS")
         self.status_heading.setObjectName("eyebrow")
         self.status_text = QLabel("Paused")
@@ -547,6 +602,76 @@ class _SettingsWindow(QDialog):
             card.set_drag_enabled(self._assignment_enabled)
         for zone in self._drop_zones:
             zone.setEnabled(self._assignment_enabled)
+
+    def set_output_controls_enabled(self, enabled: bool) -> None:
+        self._output_controls_enabled = bool(enabled)
+        self.internal_output_radio.setEnabled(self._output_controls_enabled)
+        self.external_output_radio.setEnabled(self._output_controls_enabled)
+        self.midi_output_combo.setEnabled(
+            self._output_controls_enabled
+            and self.output_mode == "external"
+            and self._midi_output_count > 0
+        )
+
+    def _choose_output_mode(self, mode: str) -> None:
+        self.output_mode = mode
+        if mode == "internal":
+            self.midi_output_status.setText("Internal audio engine selected")
+            self.parent().audio_output_requested.emit("internal", "")
+            self.set_output_controls_enabled(self._output_controls_enabled)
+            return
+
+        self.midi_output_status.setText("Looking for MIDI outputs…")
+        self.parent().audio_output_requested.emit(
+            "external", self.midi_output_identifier,
+        )
+        self.parent().midi_outputs_requested.emit()
+        self.set_output_controls_enabled(self._output_controls_enabled)
+
+    def _midi_output_selected(self, index: int) -> None:
+        identifier = self.midi_output_combo.itemData(index)
+        if not identifier:
+            return
+        self.midi_output_identifier = str(identifier)
+        self.midi_output_status.setText(
+            f"MIDI output: {self.midi_output_combo.itemText(index)}"
+        )
+        self.parent().audio_output_requested.emit(
+            "external", self.midi_output_identifier,
+        )
+
+    def set_midi_outputs(self, devices: list[tuple[str, str]], error: str = "") -> None:
+        previous_identifier = self.midi_output_identifier
+        self.midi_output_combo.blockSignals(True)
+        self.midi_output_combo.clear()
+        self.midi_output_combo.addItem("Select a MIDI output…", "")
+        selected_index = 0
+        for name, identifier in devices:
+            self.midi_output_combo.addItem(name, identifier)
+            if identifier == previous_identifier:
+                selected_index = self.midi_output_combo.count() - 1
+        self.midi_output_combo.setCurrentIndex(selected_index)
+        self.midi_output_combo.blockSignals(False)
+        self._midi_output_count = len(devices)
+
+        if selected_index == 0 and previous_identifier:
+            self.midi_output_identifier = ""
+        if error:
+            self.midi_output_status.setText("MIDI output detection is unavailable")
+        elif not devices:
+            self.midi_output_status.setText("No MIDI outputs detected")
+        elif selected_index == 0:
+            self.midi_output_status.setText("Choose a MIDI output")
+        else:
+            self.midi_output_status.setText(
+                f"MIDI output: {self.midi_output_combo.currentText()}"
+            )
+            if self.output_mode == "external":
+                self._midi_output_selected(selected_index)
+
+        if self.output_mode == "external" and not self.midi_output_identifier:
+            self.parent().audio_output_requested.emit("external", "")
+        self.set_output_controls_enabled(self._output_controls_enabled)
 
     def _make_instrument_row(
         self, selection: int, title: str, icon: str,
@@ -640,6 +765,8 @@ class RagbaarWindow(QWidget):
     shutdown_requested = Signal()
     tempo_requested = Signal(int)
     assignment_requested = Signal(str, int)
+    audio_output_requested = Signal(str, str)
+    midi_outputs_requested = Signal()
     volume_requested = Signal(int)
 
     ORB_SIZE = 54
@@ -727,6 +854,9 @@ class RagbaarWindow(QWidget):
         self.stop_requested.connect(self._worker.stop_listening)
         self.tempo_requested.connect(self._worker.set_tempo)
         self.assignment_requested.connect(self._worker.set_trigger_assignment)
+        self.audio_output_requested.connect(self._worker.set_audio_output)
+        self.midi_outputs_requested.connect(self._worker.list_midi_outputs)
+        self._worker.midi_outputs_changed.connect(self._settings.set_midi_outputs)
         self.volume_requested.connect(self._worker.set_volume)
         self.shutdown_requested.connect(self._worker.shutdown)
         self._worker.event_received.connect(self._show_event)
@@ -1270,6 +1400,16 @@ class RagbaarWindow(QWidget):
             self._refresh_tray_action()
             self.stop_requested.emit()
         else:
+            if (
+                self._settings.output_mode == "external"
+                and not self._settings.midi_output_identifier
+            ):
+                self._settings.midi_output_status.setText(
+                    "Select an external MIDI output before starting"
+                )
+                if self._settings._midi_output_count == 0:
+                    self.midi_outputs_requested.emit()
+                return
             self._listening_requested = True
             self._startup_pending = True
             self._startup_ready = False
@@ -1357,6 +1497,7 @@ class RagbaarWindow(QWidget):
         self._listening = listening
         self._listening_requested = listening
         self._settings.set_assignment_enabled(not listening)
+        self._settings.set_output_controls_enabled(not listening)
         self._settings.status_text.setText(message)
 
         if not listening:

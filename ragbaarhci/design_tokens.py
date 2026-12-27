@@ -254,6 +254,28 @@ def stylesheet() -> str:
         QPushButton#expandButton:hover {{ background: {color['surface_hover']}; color: {color['accent']}; }}
         QPushButton#expandButton:pressed {{ background: {color['surface_pressed']}; }}
         QPushButton#expandButton:focus {{ border: 1px solid {color['focus']}; }}
+        QRadioButton {{
+            color: {color['text_secondary']};
+            spacing: 8px;
+            font-size: 11px;
+        }}
+        QRadioButton::indicator {{
+            width: 15px; height: 15px;
+            border: 1px solid {color['text_muted']};
+            border-radius: 8px;
+            background: {color['panel']};
+        }}
+        QRadioButton::indicator:hover {{ border-color: {color['accent']}; }}
+        QRadioButton::indicator:checked {{
+            border: 1px solid {color['accent']};
+            background: {color['accent']};
+        }}
+        QRadioButton:disabled {{ color: {color['text_subtle']}; }}
+        QRadioButton::indicator:disabled {{ border-color: {color['text_subtle']}; }}
+        QRadioButton::indicator:checked:disabled {{
+            border-color: {color['accent']};
+            background: {color['accent']};
+        }}
         QComboBox#instrumentSelector {{
             background: {color['panel']};
             border: 1px solid {color['border']};

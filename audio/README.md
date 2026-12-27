@@ -31,7 +31,8 @@ It also requires `FreePats-Upright-Piano-KW.sf2` and `TimGM6mb.sf2` from
 After installing the Python requirements and building the bridge, run
 `python main.py` and click **Start listening**. Global keyboard, directional mouse
 movement, clicks, and scroll trigger notes from the Pop909 model through the JUCE
-piano. No virtual MIDI cable or DAW is needed.
+piano by default. Settings can optionally route MIDI to any output exposed by
+JUCE on the system, including installed virtual cables and physical MIDI ports.
 
 To test the engine independently, run
 `audio/build-msvc/ragbaar_audio_demo_artefacts/Release/RagbaarAudioDemo.exe`.

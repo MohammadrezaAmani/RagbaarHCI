@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 import time
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
@@ -254,6 +254,15 @@ class RagbaarWindowTests(unittest.TestCase):
             self.app.processEvents()
             self.assertTrue(window._settings.isVisible())
             self.assertTrue(window._settings_button.property("active"))
+            self.assertLessEqual(len(window._settings.privacy_notice.text()), 100)
+            self.assertTrue(window._settings.internal_output_radio.isChecked())
+            self.assertFalse(window._settings.external_output_radio.isChecked())
+            self.assertEqual(
+                window._settings.internal_output_radio.text(),
+                "RagbaarHCI internal Audio Engine",
+            )
+            self.assertEqual(window._settings.external_output_radio.text(), "External")
+            self.assertFalse(window._settings.midi_output_combo.isEnabled())
             self.assertEqual(window._settings.tempo_slider.minimum(), 50)
             self.assertEqual(window._settings.tempo_slider.maximum(), 120)
             settings_labels = [
@@ -306,11 +315,36 @@ class RagbaarWindowTests(unittest.TestCase):
             self.assertTrue(window._settings.status_text.isHidden())
             self.assertEqual(window._settings.status_text.text(), "Paused")
             self.assertEqual(window._settings.trigger_text.text(), "No active triggers")
+            with patch(
+                "ragbaarhci.ui.JuceMidiOutputBridge.available_devices",
+                return_value=[("Virtual MIDI cable", "virtual-id")],
+            ):
+                window._settings.external_output_radio.setChecked(True)
+                deadline = time.monotonic() + 1.0
+                while (
+                    window._settings.midi_output_combo.count() < 2
+                    and time.monotonic() < deadline
+                ):
+                    self.app.processEvents()
+                    time.sleep(0.005)
+                self.assertEqual(window._settings.midi_output_combo.count(), 2)
+                self.assertEqual(
+                    window._settings.midi_output_combo.itemData(1), "virtual-id",
+                )
+                self.assertTrue(window._settings.midi_output_combo.isEnabled())
+                window._settings.midi_output_combo.setCurrentIndex(1)
+                self.assertEqual(window._settings.midi_output_identifier, "virtual-id")
+            window._settings.internal_output_radio.setChecked(True)
+            self.assertFalse(window._settings.midi_output_combo.isEnabled())
             window._set_status("Loading instruments", True)
+            self.assertFalse(window._settings.internal_output_radio.isEnabled())
+            self.assertFalse(window._settings.external_output_radio.isEnabled())
             self.assertTrue(all(not card.isEnabled() for card in window._settings._cards.values()))
             window._settings._assignment_dropped("mouse_move", 2)
             self.assertEqual(window._settings.trigger_assignments["mouse_move"], 5)
             window._set_status("Listening paused", False)
+            self.assertTrue(window._settings.internal_output_radio.isEnabled())
+            self.assertTrue(window._settings.external_output_radio.isEnabled())
             self.assertTrue(all(card.isEnabled() for card in window._settings._cards.values()))
             window._settings._assignment_dropped("mouse_move", 2)
             self.assertEqual(window._settings.trigger_assignments["mouse_move"], 2)
