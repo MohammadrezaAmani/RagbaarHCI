@@ -30,6 +30,7 @@ class _FakeAudio:
         self.held_note_on = threading.Event()
         self.held_note_off = threading.Event()
         self.held_note_off_at: float | None = None
+        self.note_off_failures_remaining = 0
 
     def note_on(self, channel: int, note: int, velocity: float) -> bool:
         self.note_ons.append((channel, note, velocity))
@@ -39,6 +40,9 @@ class _FakeAudio:
         return True
 
     def note_off(self, channel: int, note: int) -> bool:
+        if self.note_off_failures_remaining:
+            self.note_off_failures_remaining -= 1
+            return False
         self.note_offs.append((channel, note))
         if channel in (1, 2) and note == 64:
             self.held_note_off_at = time.monotonic()
@@ -74,6 +78,18 @@ class _HeldNoteGenerator:
             pitch = 60 if self._frame_count == 0 else 64
             frame[pitch - 21] = 1.0
         frame[88 + 60 - 21] = 1.0
+        self._frame_count += 1
+        return frame
+
+
+class _FixedTriggerGenerator:
+    def __init__(self) -> None:
+        self._frame_count = 0
+
+    def next_frame(self, melody_top_n: int) -> np.ndarray:
+        frame = np.zeros(176, dtype=np.float32)
+        if self._frame_count >= 4 and melody_top_n:
+            frame[64 - 21] = 1.0
         self._frame_count += 1
         return frame
 
@@ -206,6 +222,108 @@ class MusicPlaybackTests(unittest.TestCase):
             thread.join(1.0)
         self.assertFalse(thread.is_alive())
         self.assertIn((1, 64), audio.note_offs)
+
+    def test_mouse_direction_retrigger_keeps_same_pitch_note_offs(self) -> None:
+        playback = MusicPlayback()
+        playback.set_tempo(120)
+        audio = _FakeAudio()
+        audio.note_off_failures_remaining = 1
+        playback._stop_event.clear()
+        playback._events.put_nowait(
+            _MusicInput("mouse_move", "onset", "mouse_move", "mousemove_E")
+        )
+        thread = threading.Thread(
+            target=playback._play_events,
+            args=(_FixedTriggerGenerator(), audio),
+        )
+
+        with patch.object(MusicPlayback, "mouse_gesture_hold", 0.25), patch.object(
+            MusicPlayback, "note_release_tail", 0.01
+        ):
+            thread.start()
+            try:
+                self.assertTrue(audio.held_note_on.wait(1.0))
+                playback._events.put_nowait(
+                    _MusicInput("mouse_move", "onset", "mouse_move", "mousemove_S")
+                )
+                deadline = time.monotonic() + 1.0
+                while len(audio.note_ons) < 2 and time.monotonic() < deadline:
+                    time.sleep(0.005)
+                self.assertEqual(len(audio.note_ons), 2)
+
+                deadline = time.monotonic() + 1.0
+                while len(audio.note_offs) < 2 and time.monotonic() < deadline:
+                    time.sleep(0.005)
+                self.assertEqual(audio.note_offs, [(1, 64), (1, 64)])
+            finally:
+                playback._stop_event.set()
+                thread.join(1.0)
+
+        self.assertFalse(thread.is_alive())
+
+    def test_mouse_movement_inactivity_releases_note(self) -> None:
+        playback = MusicPlayback()
+        playback.set_tempo(120)
+        audio = _FakeAudio()
+        playback._stop_event.clear()
+        playback._events.put_nowait(
+            _MusicInput("mouse_move", "onset", "mouse_move", "mousemove_E")
+        )
+        thread = threading.Thread(
+            target=playback._play_events,
+            args=(_FixedTriggerGenerator(), audio),
+        )
+
+        with patch.object(MusicPlayback, "mouse_gesture_hold", 0.08), patch.object(
+            MusicPlayback, "note_release_tail", 0.01
+        ):
+            thread.start()
+            try:
+                self.assertTrue(audio.held_note_on.wait(1.0))
+                self.assertTrue(audio.held_note_off.wait(0.8))
+                self.assertIn((1, 64), audio.note_offs)
+            finally:
+                playback._stop_event.set()
+                thread.join(1.0)
+
+        self.assertFalse(thread.is_alive())
+
+    def test_alternating_scroll_directions_release_both_notes(self) -> None:
+        playback = MusicPlayback()
+        playback.set_tempo(120)
+        audio = _FakeAudio()
+        playback._stop_event.clear()
+        playback._events.put_nowait(
+            _MusicInput("scroll", "pulse", "scroll_up", "scroll_up")
+        )
+        thread = threading.Thread(
+            target=playback._play_events,
+            args=(_FixedTriggerGenerator(), audio),
+        )
+
+        with patch.object(MusicPlayback, "scroll_hold_timeout", 0.35), patch.object(
+            MusicPlayback, "note_release_tail", 0.01
+        ):
+            thread.start()
+            try:
+                self.assertTrue(audio.held_note_on.wait(1.0))
+                playback._events.put_nowait(
+                    _MusicInput("scroll", "pulse", "scroll_down", "scroll_down")
+                )
+                deadline = time.monotonic() + 1.0
+                while len(audio.note_ons) < 2 and time.monotonic() < deadline:
+                    time.sleep(0.005)
+                self.assertEqual(len(audio.note_ons), 2)
+
+                deadline = time.monotonic() + 1.0
+                while len(audio.note_offs) < 2 and time.monotonic() < deadline:
+                    time.sleep(0.005)
+                self.assertEqual(audio.note_offs, [(1, 64), (1, 64)])
+            finally:
+                playback._stop_event.set()
+                thread.join(1.0)
+
+        self.assertFalse(thread.is_alive())
 
     def test_scroll_holds_note_until_scroll_activity_times_out(self) -> None:
         playback = MusicPlayback()

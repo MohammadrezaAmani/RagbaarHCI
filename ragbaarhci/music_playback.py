@@ -549,11 +549,12 @@ class MusicPlayback:
 
             now = time.monotonic()
             remaining_offs: list[tuple[float, int, int, str | None]] = []
-            for due_at, channel, note, _identifier in scheduled_offs:
+            for due_at, channel, note, identifier in scheduled_offs:
                 if due_at <= now:
-                    audio.note_off(channel, note)
+                    if not audio.note_off(channel, note):
+                        remaining_offs.append((now + 0.02, channel, note, identifier))
                 else:
-                    remaining_offs.append((due_at, channel, note, _identifier))
+                    remaining_offs.append((due_at, channel, note, identifier))
             scheduled_offs = remaining_offs
 
             if movement_deadline is not None and movement_deadline <= now:
@@ -659,15 +660,6 @@ class MusicPlayback:
                     ))
 
                 channel = instrument_selection + 1
-                scheduled_offs = [
-                    pending_off
-                    for pending_off in scheduled_offs
-                    if not (
-                        pending_off[3] == event.identifier
-                        and pending_off[1] == channel
-                        and pending_off[2] == note
-                    )
-                ]
                 velocity = self._velocity_for(event.event_class, instrument_selection)
                 if not audio.note_on(channel, note, velocity):
                     self._report_status("Audio command queue is full")
