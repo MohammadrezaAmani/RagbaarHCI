@@ -86,6 +86,12 @@ def stylesheet() -> str:
 
         QLabel#eventText {{ color: {color['text_primary']}; font-size: 12px; font-weight: 600; }}
         QLabel#privacy {{ color: {color['text_muted']}; font-size: 10px; }}
+        QLabel#privacyNotice {{
+            color: {color['text_muted']};
+            font-size: 10px;
+            font-weight: 600;
+        }}
+        QLabel#infoText {{ color: {color['text_secondary']}; font-size: 11px; }}
         QFrame#assignmentTable {{
             background: rgba(17, 23, 31, 170);
             border: {BORDER_WIDTH}px solid {color['border_soft']};
@@ -189,7 +195,7 @@ def stylesheet() -> str:
             border: 1px solid transparent;
             border-radius: 6px;
             text-align: left;
-            padding: 7px 10px;
+            padding: 5px 10px;
         }}
         QMenu#trayMenu::item:selected {{
             background: {color['surface_hover']};

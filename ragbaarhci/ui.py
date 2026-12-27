@@ -214,14 +214,14 @@ class _TriggerCard(QFrame):
         self.assignment_changed: Callable[[str, int], None] | None = None
         self._drag_start: QPoint | None = None
         self.setObjectName("triggerCard")
-        self.setFixedHeight(42)
+        self.setFixedHeight(36)
         self.setCursor(Qt.CursorShape.OpenHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.setToolTip(f"Drag {title} to an instrument")
         self.setAccessibleName(f"{title} trigger; draggable")
         self._drag_enabled = True
         row = QHBoxLayout(self)
-        row.setContentsMargins(10, 6, 10, 6)
+        row.setContentsMargins(10, 4, 10, 4)
         row.setSpacing(8)
         glyph = QLabel()
         glyph.setObjectName("triggerIcon")
@@ -477,7 +477,7 @@ class _SettingsWindow(QDialog):
         self.privacy_notice = QLabel(
             "Typed text is never read or saved. Input stays on your device—not online."
         )
-        self.privacy_notice.setObjectName("privacy")
+        self.privacy_notice.setObjectName("privacyNotice")
         self.privacy_notice.setWordWrap(True)
         self.privacy_notice.setAccessibleName("Global input monitoring privacy notice")
         layout.addWidget(self.privacy_notice)
@@ -499,7 +499,7 @@ class _SettingsWindow(QDialog):
         )
         self.tempo_slider.valueChanged.connect(parent.tempo_requested)
         tempo_section = QVBoxLayout()
-        tempo_section.setContentsMargins(0, 18, 0, 0)
+        tempo_section.setContentsMargins(0, 20, 0, 0)
         tempo_section.setSpacing(0)
         self._add_field(tempo_section, "TEMPO", self.tempo_slider, self.tempo_value)
         layout.addLayout(tempo_section)
@@ -522,8 +522,8 @@ class _SettingsWindow(QDialog):
         for identity in self._instrument_identities:
             identity.setFixedWidth(identity_width)
         assignment_section = QVBoxLayout()
-        assignment_section.setContentsMargins(0, 18, 0, 0)
-        assignment_section.setSpacing(6)
+        assignment_section.setContentsMargins(0, 20, 0, 0)
+        assignment_section.setSpacing(8)
         assignment_section.addWidget(assignment_heading)
         assignment_section.addWidget(self.assignment_table)
         layout.addLayout(assignment_section)
@@ -554,8 +554,8 @@ class _SettingsWindow(QDialog):
         self.midi_output_status = QLabel("Internal audio engine selected")
         self.midi_output_status.setObjectName("privacy")
         output_section = QVBoxLayout()
-        output_section.setContentsMargins(0, 18, 0, 0)
-        output_section.setSpacing(6)
+        output_section.setContentsMargins(0, 20, 0, 0)
+        output_section.setSpacing(8)
         output_section.addWidget(midi_output_heading)
         output_section.addLayout(output_choices)
         output_section.addWidget(self.midi_output_combo)
@@ -591,8 +591,8 @@ class _SettingsWindow(QDialog):
         self.trigger_text.setObjectName("eventText")
         self.trigger_text.setWordWrap(True)
         trigger_section = QVBoxLayout()
-        trigger_section.setContentsMargins(0, 18, 0, 0)
-        trigger_section.setSpacing(6)
+        trigger_section.setContentsMargins(0, 20, 0, 0)
+        trigger_section.setSpacing(8)
         trigger_section.addWidget(trigger_heading)
         trigger_section.addWidget(self.trigger_text)
         layout.addLayout(trigger_section)
@@ -760,6 +760,85 @@ class _SettingsWindow(QDialog):
         layout.addLayout(row)
 
 
+class _InfoWindow(QDialog):
+    def __init__(self, parent: RagbaarWindow, close_icon: QPixmap) -> None:
+        super().__init__(parent, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint)
+        self.setWindowTitle("RagbaarHCI info")
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setObjectName("infoWindow")
+        self.setMinimumWidth(460)
+        self.setStyleSheet(stylesheet())
+
+        surface = QFrame(self)
+        surface.setObjectName("surface")
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.addWidget(surface)
+        layout = QVBoxLayout(surface)
+        layout.setContentsMargins(SPACING["panel"], 14, SPACING["panel"], 14)
+        layout.setSpacing(0)
+
+        header = QHBoxLayout()
+        title = QLabel("RAGBAARHCI / INFO")
+        title.setObjectName("brand")
+        header.addWidget(title)
+        header.addStretch(1)
+        self.dismiss_button = QPushButton()
+        self.dismiss_button.setObjectName("windowControl")
+        self.dismiss_button.setIcon(QIcon(close_icon))
+        self.dismiss_button.setIconSize(QSize(16, 16))
+        self.dismiss_button.setFixedSize(30, 30)
+        self.dismiss_button.setAccessibleName("Close info")
+        self.dismiss_button.clicked.connect(self.hide)
+        header.addWidget(self.dismiss_button)
+        layout.addLayout(header)
+
+        link_color = COLORS["accent"]
+        info_lines = (
+            (
+                "Creator: Poripouria",
+                (
+                    f'Creator: <a href="https://github.com/poripouria" '
+                    f'style="color:{link_color};">Poripouria</a>'
+                ),
+            ),
+            (
+                "Repo: https://github.com/poripouria/RagbaarHCI",
+                (
+                    f'Repo: <a href="https://github.com/poripouria/RagbaarHCI" '
+                    f'style="color:{link_color};">'
+                    "https://github.com/poripouria/RagbaarHCI</a>"
+                ),
+            ),
+            (
+                "Main Project: Ragbaar",
+                (
+                    f'Main Project: <a href="https://github.com/poripouria/RagbaarNet" '
+                    f'style="color:{link_color};">Ragbaar</a>'
+                ),
+            ),
+            (
+                "Version: RagbaarHCI v0.1.0-alpha",
+                "Version: RagbaarHCI v0.1.0-alpha",
+            ),
+        )
+        details = QVBoxLayout()
+        details.setContentsMargins(0, 20, 0, 0)
+        details.setSpacing(10)
+        self.info_labels: list[QLabel] = []
+        for accessible_name, rich_text in info_lines:
+            line = QLabel(rich_text)
+            line.setObjectName("infoText")
+            line.setTextFormat(Qt.TextFormat.RichText)
+            line.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+            line.setOpenExternalLinks(True)
+            line.setWordWrap(True)
+            line.setAccessibleName(accessible_name)
+            self.info_labels.append(line)
+            details.addWidget(line)
+        layout.addLayout(details)
+
+
 class RagbaarWindow(QWidget):
     start_requested = Signal()
     stop_requested = Signal()
@@ -837,6 +916,11 @@ class RagbaarWindow(QWidget):
             lambda _checked=False: self._toggle_listening()
         )
         self._tray_menu.addAction(self._tray_play_action)
+        self._info_action = QAction("Info", self)
+        self._info_action.triggered.connect(
+            lambda _checked=False: self._show_info()
+        )
+        self._tray_menu.addAction(self._info_action)
         self._tray_menu.addSeparator()
         self._exit_action = QAction("Exit", self)
         self._exit_action.triggered.connect(self.close)
@@ -1015,6 +1099,8 @@ class RagbaarWindow(QWidget):
 
         self._settings = _SettingsWindow(self, self._dock_icons["close"])
         self._settings.installEventFilter(self)
+        self._info_window = _InfoWindow(self, self._dock_icons["close"])
+        self._info_window.installEventFilter(self)
         self._tooltip_targets = (
             self._orb, self._volume_slider, self._toggle_button,
             self._settings_button, self._minimize_button, self._close_button,
@@ -1198,9 +1284,10 @@ class RagbaarWindow(QWidget):
             elif event.type() == QEvent.Type.Leave:
                 QToolTip.hideText()
         settings = getattr(self, "_settings", None)
-        if settings is not None and watched is settings and event.type() == QEvent.Type.Enter:
+        info_window = getattr(self, "_info_window", None)
+        if watched in (settings, info_window) and event.type() == QEvent.Type.Enter:
             self._leave_timer.stop()
-        elif settings is not None and watched is settings and event.type() == QEvent.Type.Leave:
+        elif watched in (settings, info_window) and event.type() == QEvent.Type.Leave:
             self._leave_timer.start()
         elif settings is not None and watched is settings and event.type() == QEvent.Type.Hide:
             self._set_settings_indicator(False)
@@ -1332,7 +1419,7 @@ class RagbaarWindow(QWidget):
         self._controls_animation.start()
 
     def _collapse(self) -> None:
-        if not self._expanded or self._settings.isVisible():
+        if not self._expanded or self._settings.isVisible() or self._info_window.isVisible():
             return
         self._expanded = False
         anchor = self._orb.mapToGlobal(QPoint(0, 0))
@@ -1359,6 +1446,7 @@ class RagbaarWindow(QWidget):
         self._leave_timer.stop()
         self._snap_animation.stop()
         self._settings.hide()
+        self._info_window.hide()
         self._controls_animation.stop()
         self._controls_opacity.setOpacity(0.0)
         self._position_collapsed(anchor=anchor)
@@ -1428,6 +1516,7 @@ class RagbaarWindow(QWidget):
         anchor = self._orb.mapToGlobal(QPoint(0, 0))
         self._leave_timer.stop()
         self._settings.hide()
+        self._info_window.hide()
         self._controls_animation.stop()
         self._position_collapsed(anchor=anchor)
         self._tray_icon.show()
@@ -1453,23 +1542,35 @@ class RagbaarWindow(QWidget):
             self._settings.hide()
             self._set_settings_indicator(False)
             return
-        self._settings.adjustSize()
-        bounds = self._available_geometry()
-        frame = self.frameGeometry()
-        if self._edge in ("left", "right"):
-            x = frame.right() + self.EDGE_GAP if self._edge == "left" else frame.left() - self._settings.width() - self.EDGE_GAP
-            y = max(bounds.top(), min(frame.center().y() - self._settings.height() // 2,
-                                      bounds.bottom() - self._settings.height() + 1))
-        else:
-            x = max(bounds.left(), min(frame.center().x() - self._settings.width() // 2,
-                                       bounds.right() - self._settings.width() + 1))
-            y = frame.bottom() + self.EDGE_GAP if self._edge == "top" else frame.top() - self._settings.height() - self.EDGE_GAP
-        x = max(bounds.left(), min(x, bounds.right() - self._settings.width() + 1))
-        y = max(bounds.top(), min(y, bounds.bottom() - self._settings.height() + 1))
-        self._settings.move(x, y)
+        self._position_auxiliary_window(self._settings)
         self._settings.show()
         self._settings.raise_()
         self._set_settings_indicator(True)
+        self._leave_timer.stop()
+
+    def _position_auxiliary_window(self, window: QDialog) -> None:
+        window.adjustSize()
+        bounds = self._available_geometry()
+        frame = self.frameGeometry()
+        if self._edge in ("left", "right"):
+            x = frame.right() + self.EDGE_GAP if self._edge == "left" else frame.left() - window.width() - self.EDGE_GAP
+            y = max(bounds.top(), min(frame.center().y() - window.height() // 2,
+                                      bounds.bottom() - window.height() + 1))
+        else:
+            x = max(bounds.left(), min(frame.center().x() - window.width() // 2,
+                                       bounds.right() - window.width() + 1))
+            y = frame.bottom() + self.EDGE_GAP if self._edge == "top" else frame.top() - window.height() - self.EDGE_GAP
+        x = max(bounds.left(), min(x, bounds.right() - window.width() + 1))
+        y = max(bounds.top(), min(y, bounds.bottom() - window.height() + 1))
+        window.move(x, y)
+
+    @Slot()
+    def _show_info(self) -> None:
+        if not self.isVisible():
+            self._restore_from_tray()
+        self._position_auxiliary_window(self._info_window)
+        self._info_window.show()
+        self._info_window.raise_()
         self._leave_timer.stop()
 
     def _set_settings_indicator(self, active: bool) -> None:
