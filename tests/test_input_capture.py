@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import threading
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from ragbaarhci.input_capture import InputCapture
+from pynput import keyboard
+
+from ragbaarhci.input_capture import CapturedInput, InputCapture
 
 
 class _FakeListener:
@@ -122,6 +125,73 @@ class InputCaptureGestureTests(unittest.TestCase):
 
         self.assertFalse(keyboard_listener.is_alive())
         self.assertFalse(self.capture.running)
+
+    def test_stop_waits_for_inflight_callback_and_blocks_later_events(self) -> None:
+        capture = InputCapture()
+        callback_started = threading.Event()
+        allow_callback_to_finish = threading.Event()
+        stop_returned = threading.Event()
+        events: list[CapturedInput] = []
+        before_stop = CapturedInput(
+            "Keyboard activity", "keyboard", "onset", "opaque-before", "keyboard_activity",
+        )
+        after_stop = CapturedInput(
+            "Keyboard activity", "keyboard", "onset", "opaque-after", "keyboard_activity",
+        )
+
+        def callback(event: CapturedInput) -> None:
+            callback_started.set()
+            if not allow_callback_to_finish.wait(2.0):
+                raise RuntimeError("test callback release timed out")
+            events.append(event)
+
+        capture._callback = callback
+        capture._accepting_events = True
+        emitter = threading.Thread(target=capture._emit, args=(before_stop,))
+        emitter.start()
+        self.assertTrue(callback_started.wait(1.0))
+
+        stopper = threading.Thread(target=lambda: (capture.stop(), stop_returned.set()))
+        stopper.start()
+        self.assertFalse(stop_returned.wait(0.05))
+        allow_callback_to_finish.set()
+        emitter.join(2.0)
+        stopper.join(2.0)
+
+        self.assertFalse(emitter.is_alive())
+        self.assertFalse(stopper.is_alive())
+        self.assertTrue(stop_returned.is_set())
+        capture._emit(after_stop)
+        self.assertEqual(events, [before_stop])
+
+    def test_stop_clears_held_key_and_mouse_gesture_state_before_restart(self) -> None:
+        key = keyboard.KeyCode.from_vk(0x41)
+        events = []
+        capture = InputCapture()
+        keyboard_listeners = [_FakeListener(), _FakeListener()]
+        mouse_listeners = [_FakeListener(), _FakeListener()]
+        with (
+            patch("ragbaarhci.input_capture.keyboard.Listener", side_effect=keyboard_listeners),
+            patch("ragbaarhci.input_capture.mouse.Listener", side_effect=mouse_listeners),
+        ):
+            capture.start(events.append)
+            capture._on_key_press(key)
+            capture._last_mouse_position = (10, 20)
+            capture._last_mouse_direction = 1
+            capture._pending_mouse_direction = 2
+            capture._pending_mouse_direction_count = 1
+            capture.stop()
+
+            self.assertEqual(capture._held_keys, {})
+            self.assertIsNone(capture._last_mouse_position)
+            self.assertIsNone(capture._last_mouse_direction)
+            self.assertIsNone(capture._pending_mouse_direction)
+            self.assertEqual(capture._pending_mouse_direction_count, 0)
+
+            capture.start(events.append)
+            capture._on_key_release(key)
+            self.assertEqual([event.action for event in events], ["onset"])
+            capture.stop()
 
     def test_stop_timeout_is_reported_and_retry_can_confirm_cleanup(self) -> None:
         keyboard_listener = _FakeListener(ignore_stop=True)

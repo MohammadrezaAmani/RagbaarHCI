@@ -95,11 +95,14 @@ Use this as a release gate for every Windows EXE/installer. **Current audit stat
 - [ ] Publish exact SBOM, licenses/notices, signature, checksums, provenance, and release notes beside the binary.
 - [ ] After release, monitor advisories, dependency updates, security reports, and signing certificate validity; define response and revocation procedures.
 
-## Phase 1 remediation evidence/status snapshot
+## Phase 1–2 remediation evidence/status snapshot
 
-- Full Python suite: `\.venv\Scripts\python.exe -m unittest discover -s tests` — 28 passed.
-- Native parser harness: compiled with MinGW GCC and ran malformed in-memory cases plus both bundled SF2 compatibility loads — passed.
-- ASan/UBSan build unavailable: MinGW link failed for missing `-lasan` / `-lubsan`; `clang++`, Cppcheck, Bandit, pip-audit, pytest, and OSV-Scanner unavailable.
-- The stale initial-edge test now expects `right`, matching `RagbaarWindow` initialization. A separate top-edge global-coordinate assertion was removed after it proved flaky only in the Qt offscreen suite following top-level resizing; all-edge snap geometry and general expansion remain tested. No production positioning code changed, and native Windows geometry remains unverified.
-- No target Windows hook verification, sanitizer/fuzz/PageHeap test, EXE build/package, clean-VM test, signing verification, or release attestation was performed.
-- Current release readiness: **BLOCKED** pending sanitizer or equivalent native parser validation, Windows monitoring lifecycle verification, and artifact/release assurance.
+- Full Python suite: `\.venv\Scripts\python.exe -m unittest discover -s tests` — **30 passed**. Focused input capture — **10 passed**; UI — **6 passed**; music playback — **11 passed**. `pip check` passed.
+- Native parser harness compiled with MSYS2 UCRT64 GCC 14.2.0 and passed malformed fixtures plus both bundled SoundFont loads. Existing `TinySoundFontVoiceStealing.cpp` native test also passed against `TimGM6mb.sf2`. Bounded mutation stress ran 10,000 cases under a 30-second / 256-MiB RSS watchdog: 8,835 rejected, 1,165 loaded, no crash/timeout, observed peak RSS about 11.8 MiB. This run was **unsanitized**, not coverage-guided fuzzing.
+- ASan/UBSan link attempt failed because `-lasan` / `-lubsan` are absent. No Clang, WSL Linux distribution, PageHeap or Application Verifier was available; sanitizer verification remains open.
+- Current-host Windows listener Start/Stop/Start cycles passed three times; offscreen UI-worker Start → Stop → Exit terminated the worker and kept the main-thread timer responsive. Registry reported Windows 10 Home, 26H2, build 26300; no Windows 11 second-machine test. Physical held-key shutdown and real backend failure are not validated; those cases are simulated in tests.
+- A concrete `_emit`/Stop race was reproduced and fixed by serializing callback dispatch with Stop; regression tests cover an in-flight callback and clearing held keyboard/mouse state before restart.
+- Bandit 1.9.4 reported one reviewed Low B110 warning at `ragbaarhci/music_playback.py:421`. pip-audit 2.10.1 using OSV found no known vulnerabilities in the observed application venv; standalone OSV-Scanner, Cppcheck and clang-tidy were unavailable. No release lock or artifact was scanned. The existing `SBOM.cdx.json` is not an artifact SBOM.
+- The stale initial-edge test expects `right`; the flaky duplicate top-edge offscreen global-coordinate assertion remains removed. All-edge snap and general expansion checks remain. No production UI positioning behavior changed.
+- No EXE was built or packaged. No clean-VM, Windows 11, signing, release attestation, or artifact-derived SBOM check was performed. `SBOM.cdx.json` remains only a local environment snapshot.
+- Current release readiness: **BLOCKED** pending sanitizer-equivalent native parser validation, target Windows lifecycle coverage, and artifact/release assurance.

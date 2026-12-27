@@ -114,6 +114,62 @@ bool check(bool condition, const char* name)
     return condition;
 }
 
+std::uint32_t next_random(std::uint32_t& state)
+{
+    state ^= state << 13;
+    state ^= state >> 17;
+    state ^= state << 5;
+    return state;
+}
+
+void run_targeted_fuzz(const Bytes& seed)
+{
+    struct Mutation { std::size_t offset; bool is32; };
+    const auto phdr = find_chunk(seed, "phdr");
+    const auto pbag = find_chunk(seed, "pbag");
+    const auto inst = find_chunk(seed, "inst");
+    const auto ibag = find_chunk(seed, "ibag");
+    const auto igen = find_chunk(seed, "igen");
+    const auto shdr = find_chunk(seed, "shdr");
+    const Mutation fields[] = {
+        { 4, true }, { phdr + 4, true }, { phdr + 8 + 24, false },
+        { pbag + 8, false }, { pbag + 10, false }, { inst + 8 + 20, false },
+        { ibag + 8, false }, { ibag + 10, false }, { igen + 8 + 2, false },
+        { shdr + 8 + 20, true }, { shdr + 8 + 24, true },
+        { shdr + 8 + 28, true }, { shdr + 8 + 32, true },
+        { shdr + 8 + 36, true }, { shdr + 8 + 42, false },
+    };
+    const std::uint32_t boundaryValues[] = {
+        0u, 1u, 0xffffu, 0x7fffffffu, 0x80000000u, 0xfffffffeu, 0xffffffffu,
+    };
+    std::uint32_t state = 0x7f4a7c15u;
+    std::size_t rejectedCount = 0;
+    constexpr std::size_t fuzzCases = 10000;
+    for (std::size_t i = 0; i != fuzzCases; ++i)
+    {
+        Bytes input = seed;
+        const Mutation mutation = fields[next_random(state) % (sizeof(fields) / sizeof(fields[0]))];
+        const auto value = boundaryValues[next_random(state) % (sizeof(boundaryValues) / sizeof(boundaryValues[0]))];
+        if (mutation.is32) set_u32(input, mutation.offset, value);
+        else set_u16(input, mutation.offset, static_cast<std::uint16_t>(value));
+
+        const unsigned flips = next_random(state) % 5u;
+        for (unsigned flip = 0; flip != flips; ++flip)
+        {
+            const std::size_t offset = next_random(state) % input.size();
+            input[offset] ^= static_cast<unsigned char>(1u << (next_random(state) % 8u));
+        }
+        if (i % 13u == 0u)
+            input.resize(next_random(state) % (input.size() + 1u));
+
+        tsf* font = tsf_load_memory(input.data(), static_cast<int>(input.size()));
+        if (font) tsf_close(font);
+        else ++rejectedCount;
+    }
+    std::cout << "Targeted SF2 mutations: " << fuzzCases << " cases; "
+              << rejectedCount << " rejected; " << fuzzCases - rejectedCount << " loaded\n";
+}
+
 bool load_trusted(const char* path)
 {
     tsf* font = tsf_load_filename(path);
@@ -143,7 +199,9 @@ int main(int argc, char** argv)
     const auto ibag = find_chunk(malformed, "ibag");
     const auto igen = find_chunk(malformed, "igen");
     const auto shdr = find_chunk(malformed, "shdr");
-    ok &= check(phdr < good.size() && pbag < good.size() && inst < good.size() && ibag < good.size() && igen < good.size() && shdr < good.size(), "fixture tables present");
+    const auto pdta = find_chunk(malformed, "pdta");
+    const auto sdta = find_chunk(malformed, "sdta");
+    ok &= check(phdr < good.size() && pbag < good.size() && inst < good.size() && ibag < good.size() && igen < good.size() && shdr < good.size() && pdta < good.size() && sdta < good.size(), "fixture tables present");
 
     malformed = good; set_u16(malformed, phdr + 8 + 24, 0xffff); ok &= check(rejected(malformed), "out-of-range preset bag index rejected");
     malformed = good; set_u16(malformed, pbag + 8, 0xffff); ok &= check(rejected(malformed), "out-of-range generator index rejected");
@@ -152,9 +210,14 @@ int main(int argc, char** argv)
     malformed = good; set_u16(malformed, igen + 8 + 2, 0xffff); ok &= check(rejected(malformed), "invalid cross-table sample reference rejected");
     malformed = good; set_u32(malformed, phdr + 4, 0xffffffffu); ok &= check(rejected(malformed), "oversized record table rejected");
     malformed = good; set_u32(malformed, 4, 0xffffffffu); ok &= check(rejected(malformed), "overflow-sized RIFF rejected");
+    malformed = good; set_u32(malformed, pdta - 4, 0xffffffffu); ok &= check(rejected(malformed), "oversized pdta LIST chunk rejected");
+    malformed = good; set_u32(malformed, sdta - 4, 0xffffffffu); ok &= check(rejected(malformed), "oversized sdta LIST chunk rejected");
+    malformed = good; set_u32(malformed, phdr + 4, 37); ok &= check(rejected(malformed), "truncated table record rejected");
     malformed = good; malformed.resize(malformed.size() - 3); ok &= check(rejected(malformed), "truncated file rejected");
     malformed = good; set_u32(malformed, phdr + 4, 0); ok &= check(rejected(malformed), "empty required table rejected");
+    malformed = good; set_u32(malformed, shdr + 8 + 20, 5); ok &= check(rejected(malformed), "sample start after end rejected");
     malformed = good; set_u32(malformed, shdr + 8 + 20 + 4, 0xffffffffu); ok &= check(rejected(malformed), "out-of-file sample boundary rejected");
+    malformed = good; set_u32(malformed, shdr + 8 + 20 + 16, 0); ok &= check(rejected(malformed), "zero sample rate rejected");
     malformed = good; set_u16(malformed, pbag + 8 + 4, 0); ok &= check(rejected(malformed), "invalid terminal generator index rejected");
     for (std::size_t length = 0; length < good.size(); ++length)
     {
@@ -162,6 +225,7 @@ int main(int argc, char** argv)
         Bytes truncated(good.begin(), good.begin() + length);
         ok &= check(rejected(truncated), "truncated prefix rejected");
     }
+    run_targeted_fuzz(good);
 
     if (argc > 1) ok &= check(load_trusted(argv[1]), "bundled upright piano loads");
     if (argc > 2) ok &= check(load_trusted(argv[2]), "bundled GM SoundFont loads");

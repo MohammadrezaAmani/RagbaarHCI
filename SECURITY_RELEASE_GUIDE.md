@@ -71,6 +71,21 @@ Before release:
 - Scan the final package and native DLLs, not just source manifests.
 - Publish the SBOM next to the binary and update it if the artifact changes.
 
+### Phase 2 verification snapshot (2026-12-27)
+
+This is local remediation evidence, not a release approval or package scan:
+
+- Host metadata: `cmd /c ver` reported Windows `10.0.26300.10253`; registry reported Windows 10 Home, 26H2, build 26300. CIM access was denied. This is one host only, not separate Windows 10 and 11 coverage.
+- Native compiler: MSYS2 UCRT64 GCC 14.2.0. Parser build: `g++ -std=c++17 -O1 audio/engine-tests/TinySoundFontParserSecurity.cpp -o .phase2-parser.exe`. It passed generated malformed RIFF/table/sample cases and loaded both bundled SF2 assets. The executable was run through an inline `.venv` Python/`psutil` watchdog with the caps below.
+- Existing native voice playback test: `g++ -std=c++17 -O1 -I audio/third_party/tinysoundfont audio/engine-tests/TinySoundFontVoiceStealing.cpp -o .phase2-voice-stealing.exe`, then `.\.phase2-voice-stealing.exe ragbaarhci\assets\audio\TimGM6mb.sf2`; it printed `Sweep Pad note admitted at the 128-voice limit`.
+- Bounded mutation run: 10,000 deterministic structured field mutations, boundary values, bit flips and truncations of the minimal SF2 seed. Process watchdog: 30 seconds / 256 MiB RSS. Result: 8,835 rejected, 1,165 loaded and closed, no crash or timeout, peak observed RSS 12,357,632 bytes. This was not coverage-guided and was not instrumented.
+- Sanitizer command attempted: `g++ -std=c++17 -O1 -fsanitize=address -fsanitize=undefined audio/engine-tests/TinySoundFontParserSecurity.cpp -o .phase2-parser-sanitized.exe`. Link failed because `-lasan` and `-lubsan` are missing. Clang and a WSL Linux distribution were unavailable; ASan/UBSan, PageHeap and Application Verifier remain release gates.
+- Python regression commands: `\.venv\Scripts\python.exe -m unittest discover -s tests` (30 passed); focused commands `\.venv\Scripts\python.exe -m unittest discover -s tests -p test_input_capture.py` (10), and the same command with `test_ui.py` (6) or `test_music_playback.py` (11). `\.venv\Scripts\python.exe -m pip check` passed.
+- Windows hooks: three real Start/Stop cycles completed with no callbacks after Stop and no event contents retained. An offscreen Qt UI-worker Start → Stop → Exit run stopped its worker thread; the GUI event-loop timer continued (35 ticks). No physical key/button was held, no synthetic input was injected, and actual listener-backend failure was not induced. Fake-listener tests cover those failure paths. This does not replace interactive Windows 10/11 validation.
+- Bandit command: `\.phase2-audit-env\Scripts\python.exe -m bandit -r ragbaarhci` (version 1.9.4). It reported one Low B110 warning at `ragbaarhci/music_playback.py:421` (intentional status-callback exception isolation; reviewed as not a confirmed security vulnerability).
+- pip-audit 2.10.1 full installed-environment OSV scan command, run from `.phase2-audit-env`: `.\Scripts\pip-audit.exe --path ..\.venv\Lib\site-packages --vulnerability-service osv --timeout 30 --progress-spinner off` — **No known vulnerabilities found**. An exact direct-version manifest scan using `-r ..\.phase2-audit-requirements.txt --no-deps --disable-pip --vulnerability-service osv` also found none. PyPI-backed scans timed out; standalone `OSV-Scanner` CLI, Cppcheck and clang-tidy were unavailable. The app has no locked dependency resolution, so this is not a release dependency guarantee.
+- No EXE was built, no release artifact was scanned, and `SBOM.cdx.json` remains a development-environment snapshot, not an artifact SBOM.
+
 ## 6. Authenticode signing
 
 - Use a trusted code-signing certificate or managed signing service (for example, an organization-approved Azure Trusted Signing setup). Prefer short-lived/OIDC-backed signing where supported.

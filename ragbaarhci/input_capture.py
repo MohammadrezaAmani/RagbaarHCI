@@ -45,6 +45,7 @@ class InputCapture:
         self._pending_mouse_direction: int | None = None
         self._pending_mouse_direction_count = 0
         self._lock = threading.Lock()
+        self._dispatch_lock = threading.RLock()
         self._lifecycle_lock = threading.RLock()
         self._held_keys: dict[str, str] = {}
         self._accepting_events = False
@@ -132,10 +133,11 @@ class InputCapture:
             ("Keyboard", self._keyboard_listener),
             ("Mouse", self._mouse_listener),
         )
-        with self._lock:
-            self._accepting_events = False
-            self._callback = None
-            self._held_keys.clear()
+        with self._dispatch_lock:
+            with self._lock:
+                self._accepting_events = False
+                self._callback = None
+                self._held_keys.clear()
         errors: list[str] = []
         for name, listener in listeners:
             if listener is not None:
@@ -193,10 +195,11 @@ class InputCapture:
 
 
     def _emit(self, event: CapturedInput) -> None:
-        with self._lock:
-            callback = self._callback if self._accepting_events else None
-        if callback is not None:
-            callback(event)
+        with self._dispatch_lock:
+            with self._lock:
+                callback = self._callback if self._accepting_events else None
+            if callback is not None:
+                callback(event)
 
     def _on_key_press(self, key: keyboard.Key | keyboard.KeyCode | None) -> None:
         with self._lock:
