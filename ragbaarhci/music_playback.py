@@ -901,10 +901,18 @@ class MusicPlayback:
     def _accompaniment_velocity_for(cls, instrument_selection: int) -> float:
         return (0.30, 0.22, 0.15, 0.20, 0.12, 0.20)[instrument_selection]
 
+    @staticmethod
+    def _fold_note_to_range(note: int, lower: int, upper: int) -> int:
+        while note > upper:
+            note -= 12
+        while note < lower:
+            note += 12
+        return int(note)
+
     @classmethod
     def _arrange_melody_note(cls, note: int, instrument_selection: int) -> int:
         if cls.instrument_options[instrument_selection][0] == "Bass Guitar":
-            return int(np.clip(note - 12, 28, 55))
+            return cls._fold_note_to_range(note - 12, 28, 55)
         instrument_name = cls.instrument_options[instrument_selection][0]
         if instrument_name == "Violin":
             return int(np.clip(note, 55, 84))
@@ -923,7 +931,10 @@ class MusicPlayback:
         name = cls.instrument_options[instrument_selection][0]
         arranged = [int(pitch) for pitch in pitches]
         if name == "Bass Guitar":
-            arranged = [int(np.clip(pitch - 12, 28, 55)) for pitch in arranged]
+            arranged = [
+                cls._fold_note_to_range(pitch - 12, 28, 55)
+                for pitch in arranged
+            ]
             arranged = sorted(set(arranged))[-3:]
         elif name == "Violin":
             arranged = [int(np.clip(pitch, 55, 84)) for pitch in arranged]

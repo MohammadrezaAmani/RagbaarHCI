@@ -166,9 +166,23 @@ class MusicPlaybackTests(unittest.TestCase):
         self.assertEqual(MusicPlayback.instrument_options[4], ("Sweep Pad", 8, 95))
         self.assertEqual(MusicPlayback.instrument_options[5], ("Rhodes Electric Piano", 6, 4))
         self.assertEqual(MusicPlayback._arrange_melody_note(60, bass), 48)
+        generated_melody = [68, 70, 72, 73, 75, 77, 80]
+        arranged_melody = [
+            MusicPlayback._arrange_melody_note(note, bass)
+            for note in generated_melody
+        ]
+        self.assertEqual(arranged_melody, [44, 46, 48, 49, 51, 53, 44])
+        self.assertGreater(len(set(arranged_melody)), 1)
+        self.assertTrue(all(28 <= note <= 55 for note in arranged_melody))
         self.assertEqual(MusicPlayback._arrange_accompaniment_notes(
             [55, 60, 67], bass
         ), [43, 48, 55])
+        arranged_bass_chord = MusicPlayback._arrange_accompaniment_notes(
+            [68, 72, 80], bass
+        )
+        self.assertEqual(arranged_bass_chord, [44, 48])
+        self.assertGreater(len(set(arranged_bass_chord)), 1)
+        self.assertTrue(all(28 <= note <= 55 for note in arranged_bass_chord))
         self.assertLessEqual(
             len(MusicPlayback._arrange_accompaniment_notes(
                 [36, 48, 55, 60, 67, 72], guitar
