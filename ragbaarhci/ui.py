@@ -16,7 +16,8 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QDialog, QFrame, QGraphicsDropShadowEffect,
-    QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QLabel, QMenu, QPushButton,
+    QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QLabel, QLayout, QLayoutItem,
+    QMenu, QPushButton,
     QSlider, QSystemTrayIcon, QToolTip, QVBoxLayout, QWidget,
 )
 
@@ -191,7 +192,7 @@ class _TriggerCard(QFrame):
         self.assignment_changed: Callable[[str, int], None] | None = None
         self._drag_start: QPoint | None = None
         self.setObjectName("triggerCard")
-        self.setFixedSize(150, 42)
+        self.setFixedHeight(42)
         self.setCursor(Qt.CursorShape.OpenHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.setToolTip(f"Drag {title} to an instrument")
@@ -211,7 +212,8 @@ class _TriggerCard(QFrame):
         name.setObjectName("triggerTitle")
         name.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         row.addWidget(glyph)
-        row.addWidget(name, 1)
+        row.addWidget(name)
+        self.setFixedWidth(row.sizeHint().width())
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
@@ -250,6 +252,77 @@ class _TriggerCard(QFrame):
         super().keyPressEvent(event)
 
 
+class _FlowLayout(QLayout):
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._items: list[QLayoutItem] = []
+        self.setContentsMargins(6, 6, 6, 6)
+        self.setSpacing(8)
+
+    def addItem(self, item: QLayoutItem) -> None:
+        self._items.append(item)
+
+    def count(self) -> int:
+        return len(self._items)
+
+    def itemAt(self, index: int) -> QLayoutItem | None:
+        if 0 <= index < len(self._items):
+            return self._items[index]
+        return None
+
+    def takeAt(self, index: int) -> QLayoutItem | None:
+        if 0 <= index < len(self._items):
+            return self._items.pop(index)
+        return None
+
+    def expandingDirections(self) -> Qt.Orientations:
+        return Qt.Orientations()
+
+    def hasHeightForWidth(self) -> bool:
+        return True
+
+    def heightForWidth(self, width: int) -> int:
+        return self._do_layout(QRect(0, 0, width, 0), True)
+
+    def setGeometry(self, rect: QRect) -> None:
+        super().setGeometry(rect)
+        self._do_layout(rect, False)
+
+    def sizeHint(self) -> QSize:
+        return self.minimumSize()
+
+    def minimumSize(self) -> QSize:
+        size = QSize()
+        for item in self._items:
+            size = size.expandedTo(item.minimumSize())
+        left, top, right, bottom = self.getContentsMargins()
+        return size + QSize(left + right, top + bottom)
+
+    def _do_layout(self, rect: QRect, test_only: bool) -> int:
+        left, top, right, bottom = self.getContentsMargins()
+        content = rect.adjusted(left, top, -right, -bottom)
+        x = content.x()
+        y = content.y()
+        line_height = 0
+        horizontal_spacing = self.spacing()
+        vertical_spacing = self.spacing()
+
+        for item in self._items:
+            size = item.sizeHint()
+            next_x = x + size.width() + horizontal_spacing
+            if line_height and next_x - horizontal_spacing > content.right() + 1:
+                x = content.x()
+                y += line_height + vertical_spacing
+                next_x = x + size.width() + horizontal_spacing
+                line_height = 0
+            if not test_only:
+                item.setGeometry(QRect(QPoint(x, y), size))
+            x = next_x
+            line_height = max(line_height, size.height())
+
+        return y + line_height + bottom - rect.y()
+
+
 class _InstrumentDropZone(QFrame):
     def __init__(self, selection: int, assignment_changed) -> None:
         super().__init__()
@@ -257,10 +330,7 @@ class _InstrumentDropZone(QFrame):
         self.assignment_changed = assignment_changed
         self.setObjectName("assignmentDropZone")
         self.setAcceptDrops(True)
-        self.grid = QGridLayout(self)
-        self.grid.setContentsMargins(8, 7, 8, 7)
-        self.grid.setHorizontalSpacing(7)
-        self.grid.setVerticalSpacing(6)
+        self.flow = _FlowLayout(self)
         self.placeholder = QLabel("Drop triggers here")
         self.placeholder.setObjectName("dropHint")
 
@@ -374,12 +444,16 @@ class _SettingsWindow(QDialog):
         table_layout = QVBoxLayout(self.assignment_table)
         table_layout.setContentsMargins(0, 0, 0, 0)
         table_layout.setSpacing(0)
+        self._instrument_identities: list[QWidget] = []
         for selection, (instrument_title, instrument_icon) in enumerate(
             zip(self.instrument_titles, self.instrument_icons)
         ):
             table_layout.addWidget(self._make_instrument_row(
                 selection, instrument_title, instrument_icon,
             ))
+        identity_width = max(identity.sizeHint().width() for identity in self._instrument_identities)
+        for identity in self._instrument_identities:
+            identity.setFixedWidth(identity_width)
         layout.addWidget(self.assignment_table)
         self._render_assignment_cards()
 
@@ -408,9 +482,8 @@ class _SettingsWindow(QDialog):
         row.setObjectName("instrumentRow")
         row_layout = QHBoxLayout(row)
         row_layout.setContentsMargins(12, 8, 10, 8)
-        row_layout.setSpacing(14)
+        row_layout.setSpacing(8)
         identity = QWidget(row)
-        identity.setFixedWidth(138)
         identity_layout = QHBoxLayout(identity)
         identity_layout.setContentsMargins(0, 0, 0, 0)
         identity_layout.setSpacing(9)
@@ -428,6 +501,7 @@ class _SettingsWindow(QDialog):
             name.setToolTip("Accompaniment is fixed to Piano")
         identity_layout.addWidget(glyph)
         identity_layout.addWidget(name, 1)
+        self._instrument_identities.append(identity)
         zone = _InstrumentDropZone(selection, self._assignment_dropped)
         zone.setAccessibleName(f"{title} instrument assignment drop area")
         row_layout.addWidget(identity)
@@ -444,8 +518,10 @@ class _SettingsWindow(QDialog):
 
     def _render_assignment_cards(self) -> None:
         for zone in self._drop_zones:
-            while zone.grid.count():
-                item = zone.grid.takeAt(0)
+            while zone.flow.count():
+                item = zone.flow.takeAt(0)
+                if item is None:
+                    break
                 widget = item.widget()
                 if widget is not None and widget is not zone.placeholder:
                     widget.hide()
@@ -457,13 +533,13 @@ class _SettingsWindow(QDialog):
         for selection, zone in enumerate(self._drop_zones):
             cards = grouped.get(selection, [])
             if not cards:
-                zone.grid.addWidget(zone.placeholder, 0, 0)
+                zone.flow.addWidget(zone.placeholder)
                 zone.placeholder.show()
             else:
                 zone.placeholder.hide()
-                for index, card in enumerate(cards):
+                for card in cards:
                     card.setParent(zone)
-                    zone.grid.addWidget(card, index // 3, index % 3)
+                    zone.flow.addWidget(card)
                     card.show()
 
     @staticmethod
@@ -499,7 +575,7 @@ class RagbaarWindow(QWidget):
         self._listening_requested = False
         self._shutdown_requested = False
         self._allow_close = False
-        self._edge = "left"
+        self._edge = "right"
         self._drag_offset: QPoint | None = None
         self._drag_start: QPoint | None = None
         self._expanded = False
@@ -600,6 +676,7 @@ class RagbaarWindow(QWidget):
         self._root.setSpacing(self.CONTROL_GAP)
 
         self._orb = _LogoOrb(self._brand_pixmap, self)
+        self._orb.edge = "right"
         self._orb_glow = QGraphicsDropShadowEffect(self._orb)
         self._orb_glow.setOffset(0, 0)
         self._orb_glow.setBlurRadius(0)
@@ -668,8 +745,8 @@ class RagbaarWindow(QWidget):
         window_actions_layout = QGridLayout(self._window_actions)
         window_actions_layout.setContentsMargins(0, 0, 0, 0)
         window_actions_layout.setSpacing(0)
-        window_actions_layout.addWidget(self._minimize_button, 0, 1)
-        window_actions_layout.addWidget(self._close_button, 1, 0)
+        window_actions_layout.addWidget(self._close_button, 0, 1)
+        window_actions_layout.addWidget(self._minimize_button, 1, 0)
         self._controls_layout.addWidget(self._volume_capsule)
         self._controls_layout.addWidget(self._toggle_button)
         self._controls_layout.addWidget(self._settings_button)
@@ -933,7 +1010,7 @@ class RagbaarWindow(QWidget):
         if initial:
             screen = QApplication.primaryScreen().availableGeometry()
             self.move(
-                screen.left() - self.GLOW_EXTENT,
+                screen.right() - self.ORB_SIZE + 1 - self.GLOW_EXTENT,
                 screen.center().y() - self.ORB_SIZE // 2 - self.GLOW_EXTENT,
             )
         elif anchor is not None:

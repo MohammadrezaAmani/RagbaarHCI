@@ -205,6 +205,31 @@ class RagbaarWindowTests(unittest.TestCase):
             )
             self.assertEqual(len(instrument_icons), 4)
             self.assertTrue(all(not icon.pixmap().isNull() for icon in instrument_icons))
+            keyboard_card = window._settings._cards["keyboard"]
+            movement_card = window._settings._cards["mouse_move"]
+            self.assertLess(keyboard_card.width(), movement_card.width())
+            piano_zone = window._settings._drop_zones[0]
+            self.assertEqual(piano_zone.flow.spacing(), 8)
+            self.assertGreater(
+                piano_zone.flow.heightForWidth(150),
+                piano_zone.flow.heightForWidth(500),
+            )
+            zone_lefts = []
+            title_rights = []
+            for zone in window._settings._drop_zones:
+                row = zone.parentWidget()
+                title = row.findChild(QLabel, "instrumentTitle")
+                zone_lefts.append(zone.mapTo(row, QPoint(0, 0)).x())
+                title_rights.append(title.mapTo(row, title.rect().topRight()).x())
+            self.assertEqual(len(set(zone_lefts)), 1)
+            self.assertLessEqual(zone_lefts[0] - max(title_rights), 20)
+            click_card = window._settings._cards["mouse_click"]
+            card_spacing = (
+                click_card.mapTo(piano_zone, QPoint(0, 0)).x()
+                - keyboard_card.mapTo(piano_zone, QPoint(0, 0)).x()
+                - keyboard_card.width()
+            )
+            self.assertEqual(card_spacing, 8)
             self.assertTrue(window._settings.status_text.isHidden())
             self.assertEqual(window._settings.status_text.text(), "Paused")
             self.assertEqual(window._settings.trigger_text.text(), "No active triggers")
