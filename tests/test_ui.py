@@ -270,7 +270,8 @@ class RagbaarWindowTests(unittest.TestCase):
             ]
             self.assertIn("RAGBAARHCI / SETTINGS", settings_labels)
             self.assertEqual(window._settings.instrument_titles, (
-                "Piano", "Bass", "Violin", "Elec Guitar", "Sweep Pad", "Elec Piano",
+                "Piano (CH1)", "Bass (CH2)", "Violin (CH3)",
+                "Elec Guitar (CH4)", "Sweep Pad (CH5)", "Elec Piano (CH6)",
             ))
             self.assertEqual(window._settings.trigger_assignments, {
                 "keyboard": 5,

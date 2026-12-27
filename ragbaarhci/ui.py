@@ -417,7 +417,8 @@ class _SettingsWindow(QDialog):
         ("accompaniment", "Accompaniment", "Accomp.png"),
     )
     instrument_titles = (
-        "Piano", "Bass", "Violin", "Elec Guitar", "Sweep Pad", "Elec Piano",
+        "Piano (CH1)", "Bass (CH2)", "Violin (CH3)", "Elec Guitar (CH4)",
+        "Sweep Pad (CH5)", "Elec Piano (CH6)",
     )
     instrument_icons = (
         "piano.png", "bass.png", "violin.png", "elec-guitar.png", "pad.png",
