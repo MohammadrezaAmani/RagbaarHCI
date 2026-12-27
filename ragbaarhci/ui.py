@@ -697,7 +697,7 @@ class _SettingsWindow(QDialog):
         name = QLabel(title)
         name.setObjectName("instrumentTitle")
         if selection == MusicPlayback.accompaniment_instrument:
-            name.setToolTip("Generated accompaniment is assigned to Piano by default")
+            name.setToolTip("Generated accompaniment is assigned to Elec Piano by default")
         identity_layout.addWidget(glyph)
         identity_layout.addWidget(name, 1)
         self._instrument_identities.append(identity)

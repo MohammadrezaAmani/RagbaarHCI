@@ -375,13 +375,13 @@ class MusicPlayback:
         ("Rhodes Electric Piano", 6, 4),
     )
     default_trigger_assignments: ClassVar[dict[str, int]] = {
-        "keyboard": 5,
-        "mouse_click": 5,
-        "mouse_move": 5,
-        "scroll": 5,
-        "accompaniment": 0,
+        "keyboard": 0,
+        "mouse_click": 0,
+        "mouse_move": 4,
+        "scroll": 4,
+        "accompaniment": 5,
     }
-    accompaniment_instrument = 0
+    accompaniment_instrument = 5
     instrument_reverb_mix = (0.10, 0.025, 0.06, 0.08, 0.16, 0.12)
     instrument_accompaniment_limits = (8, 2, 2, 5, 4, 6)
     accompaniment_velocity = 0.30
