@@ -28,7 +28,9 @@ std::vector<InstrumentPreset> makeGeneralMidiInstrumentPresets()
         { "Rhodes Electric Piano", 0, 4, 0.60f,
           42.0f, 2100.0f, -0.4f, 0.9f, 0.23f, 0.075f, 0.24f, 0.12f },
         { "Wurlitzer-style Electric Piano (E.Piano 2)", 0, 5, 0.58f,
-          42.0f, 3600.0f, -1.0f, 0.85f, 0.20f, 0.055f, 0.22f, 0.11f }
+          42.0f, 3600.0f, -1.0f, 0.85f, 0.20f, 0.055f, 0.22f, 0.11f },
+        { "Sweep Pad", 0, 95, 0.48f,
+          90.0f, 0.0f, 0.0f, 0.8f, 0.26f, 0.07f, 0.18f, 0.14f }
     };
 }
 

@@ -248,19 +248,22 @@ class MusicPlayback:
 
     instrument_options = (
         ("Upright Piano", 0, None),
-        ("Bass Guitar", 10, None),
+        ("Bass Guitar", 1, 33),
         ("Violin", 3, 40),
         ("Electric Guitar", 4, 27),
+        ("Sweep Pad", 8, 95),
+        ("Rhodes Electric Piano", 6, 4),
     )
     default_trigger_assignments: ClassVar[dict[str, int]] = {
         "keyboard": 0,
         "mouse_click": 0,
         "mouse_move": 0,
         "scroll": 0,
+        "accompaniment": 0,
     }
     accompaniment_instrument = 0
-    instrument_reverb_mix = (0.10, 0.025, 0.06, 0.08)
-    instrument_accompaniment_limits = (8, 2, 2, 5)
+    instrument_reverb_mix = (0.10, 0.025, 0.06, 0.08, 0.16, 0.12)
+    instrument_accompaniment_limits = (8, 2, 2, 5, 4, 6)
     accompaniment_velocity = 0.30
     melody_velocity_gain = 1.2
     default_tempo_bpm = 60
@@ -489,7 +492,9 @@ class MusicPlayback:
             np.flatnonzero(startup_frame[Pop909Generator.accompaniment_slice])
             + Pop909Generator.pitch_low
         )
-        accompaniment_selection = self.accompaniment_instrument
+        accompaniment_selection = self._assignment_for("accompaniment")
+        if accompaniment_selection is None:
+            accompaniment_selection = self.accompaniment_instrument
         accompaniment_channel = accompaniment_selection + 1
         startup_accompaniment = self._arrange_accompaniment_notes(
             raw_startup_accompaniment, accompaniment_selection,
@@ -686,7 +691,9 @@ class MusicPlayback:
                 + Pop909Generator.pitch_low
             )
             raw_accompaniment = {int(note) for note in raw_accompaniment_pitches}
-            accompaniment_selection = self.accompaniment_instrument
+            accompaniment_selection = self._assignment_for("accompaniment")
+            if accompaniment_selection is None:
+                accompaniment_selection = self.accompaniment_instrument
             accompaniment_channel = accompaniment_selection + 1
             arranged_accompaniment = self._arrange_accompaniment_notes(
                 np.asarray(sorted(raw_accompaniment), dtype=np.int16),
@@ -735,19 +742,24 @@ class MusicPlayback:
             base_velocity = 0.72
         else:
             base_velocity = 0.62
-        instrument_gain = (1.0, 0.82, 0.78, 0.88)[instrument_selection]
+        instrument_gain = (1.0, 0.82, 0.78, 0.88, 0.72, 0.80)[instrument_selection]
         return min(1.0, base_velocity * cls.melody_velocity_gain * instrument_gain)
 
     @classmethod
     def _accompaniment_velocity_for(cls, instrument_selection: int) -> float:
-        return (0.30, 0.22, 0.15, 0.20)[instrument_selection]
+        return (0.30, 0.22, 0.15, 0.20, 0.12, 0.20)[instrument_selection]
 
     @classmethod
     def _arrange_melody_note(cls, note: int, instrument_selection: int) -> int:
         if cls.instrument_options[instrument_selection][0] == "Bass Guitar":
             return int(np.clip(note - 12, 28, 55))
-        if cls.instrument_options[instrument_selection][0] == "Violin":
+        instrument_name = cls.instrument_options[instrument_selection][0]
+        if instrument_name == "Violin":
             return int(np.clip(note, 55, 84))
+        if instrument_name == "Sweep Pad":
+            return int(np.clip(note, 48, 84))
+        if instrument_name == "Rhodes Electric Piano":
+            return int(np.clip(note, 33, 96))
         return int(np.clip(note, 21, 108))
 
     @classmethod
@@ -764,6 +776,12 @@ class MusicPlayback:
         elif name == "Violin":
             arranged = [int(np.clip(pitch, 55, 84)) for pitch in arranged]
             arranged = sorted(set(arranged))[-2:]
+        elif name == "Sweep Pad":
+            arranged = [int(np.clip(pitch, 48, 84)) for pitch in arranged]
+            arranged = sorted(set(arranged))[-4:]
+        elif name == "Rhodes Electric Piano":
+            arranged = [int(np.clip(pitch, 36, 88)) for pitch in arranged]
+            arranged = sorted(set(arranged))[-6:]
         else:
             limit = cls.instrument_accompaniment_limits[instrument_selection]
             arranged = sorted(set(arranged))[-limit:]

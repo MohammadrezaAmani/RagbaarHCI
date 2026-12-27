@@ -105,6 +105,7 @@ class MusicPlaybackTests(unittest.TestCase):
             "mouse_click": 0,
             "mouse_move": 0,
             "scroll": 0,
+            "accompaniment": 0,
         })
         self.assertEqual(MusicPlayback.accompaniment_instrument, 0)
         self.assertEqual(playback.note_release_tail, 0.15)
@@ -133,6 +134,8 @@ class MusicPlaybackTests(unittest.TestCase):
 
         playback.set_trigger_assignment("mouse_move", None)
         self.assertNotIn("mouse_move", playback.trigger_assignments)
+        playback.set_trigger_assignment("accompaniment", 4)
+        self.assertEqual(playback.trigger_assignments["accompaniment"], 4)
         with self.assertRaises(ValueError):
             playback.set_trigger_assignment("unknown", 0)
 
@@ -150,8 +153,9 @@ class MusicPlaybackTests(unittest.TestCase):
             if option[0] == "Violin"
         )
 
-        self.assertEqual(MusicPlayback.instrument_options[bass][1], 10)
-        self.assertIsNone(MusicPlayback.instrument_options[bass][2])
+        self.assertEqual(MusicPlayback.instrument_options[bass][1:], (1, 33))
+        self.assertEqual(MusicPlayback.instrument_options[4], ("Sweep Pad", 8, 95))
+        self.assertEqual(MusicPlayback.instrument_options[5], ("Rhodes Electric Piano", 6, 4))
         self.assertEqual(MusicPlayback._arrange_melody_note(60, bass), 48)
         self.assertEqual(MusicPlayback._arrange_accompaniment_notes(
             [55, 60, 67], bass
@@ -351,9 +355,34 @@ class MusicPlaybackTests(unittest.TestCase):
             thread.join(1.0)
         self.assertFalse(thread.is_alive())
 
+    def test_model_accompaniment_can_be_assigned_to_sweep_pad(self) -> None:
+        playback = MusicPlayback()
+        playback.set_trigger_assignment("accompaniment", 4)
+        audio = _FakeAudio()
+        playback._stop_event.clear()
+        thread = threading.Thread(
+            target=playback._play_events,
+            args=(_FakeGenerator(), audio),
+        )
+        thread.start()
+        try:
+            deadline = time.monotonic() + 1.0
+            while not any(channel == 5 for channel, _note, _velocity in audio.note_ons):
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(0.005)
+            self.assertIn((5, 60, 0.12), audio.note_ons)
+            self.assertIn((5, 8), audio.instrument_selections)
+            self.assertIn((5, 95), audio.preset_selections)
+        finally:
+            playback._stop_event.set()
+            thread.join(1.0)
+        self.assertFalse(thread.is_alive())
+
     def test_model_generated_music_starts_without_an_input_trigger(self) -> None:
         playback = MusicPlayback()
-        playback.set_instrument(1)
+        for source in ("keyboard", "mouse_click", "mouse_move", "scroll"):
+            playback.set_trigger_assignment(source, 1)
         audio = _FakeAudio()
         playback._stop_event.clear()
         thread = threading.Thread(target=playback._play_events, args=(_FakeGenerator(), audio))
@@ -377,15 +406,23 @@ class MusicPlaybackTests(unittest.TestCase):
         )
         self.assertAlmostEqual(startup_melody_velocity, 0.61008, places=5)
         self.assertIn((1, 60, 0.30), audio.note_ons)
-        self.assertEqual(audio.instrument_selections, [(1, 0), (2, 10), (3, 3), (4, 4)])
-        self.assertEqual(audio.preset_selections, [(3, 40), (4, 27)])
+        self.assertEqual(
+            audio.instrument_selections,
+            [(1, 0), (2, 1), (3, 3), (4, 4), (5, 8), (6, 6)],
+        )
+        self.assertEqual(
+            audio.preset_selections,
+            [(2, 33), (3, 40), (4, 27), (5, 95), (6, 4)],
+        )
         self.assertEqual(
             MusicPlayback.instrument_options,
             (
                 ("Upright Piano", 0, None),
-                ("Bass Guitar", 10, None),
+                ("Bass Guitar", 1, 33),
                 ("Violin", 3, 40),
                 ("Electric Guitar", 4, 27),
+                ("Sweep Pad", 8, 95),
+                ("Rhodes Electric Piano", 6, 4),
             ),
         )
 

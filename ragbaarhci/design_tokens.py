@@ -149,6 +149,24 @@ def stylesheet() -> str:
         }}
         QPushButton#dockButton:pressed {{ background: rgba(106, 127, 150, 235); }}
         QPushButton#dockButton:focus {{ border: 2px solid {color['focus']}; }}
+        QPushButton#dockButton[loading="true"] {{
+            background: rgba(100, 110, 123, 235);
+            border-color: rgba(190, 198, 208, 125);
+            color: #f1f3f6;
+        }}
+        QPushButton#dockButton[loading="true"]:hover {{
+            background: rgba(117, 127, 140, 245);
+        }}
+        QFrame#triggerCard:disabled {{
+            background: rgba(73, 82, 94, 150);
+            border-color: rgba(137, 149, 165, 60);
+        }}
+        QFrame#triggerCard:disabled QLabel#triggerIcon {{ color: #8894a2; }}
+        QFrame#triggerCard:disabled QLabel#triggerTitle {{ color: #9aa5b2; }}
+        QFrame#assignmentDropZone:disabled {{
+            background: rgba(38, 45, 54, 100);
+            border-color: rgba(112, 124, 140, 45);
+        }}
         QMenu#trayMenu {{
             background: {color['panel']};
             border: 1px solid {color['border_soft']};

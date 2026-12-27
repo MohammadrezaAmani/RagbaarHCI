@@ -113,6 +113,34 @@ class RagbaarWindowTests(unittest.TestCase):
         finally:
             self.close_window(window)
 
+    def test_play_icon_waits_for_generation_readiness_and_short_delay(self) -> None:
+        window = self.make_window()
+        try:
+            window.start_requested.disconnect()
+            window.STARTUP_ICON_DELAY_MS = 1000
+            window._toggle_listening()
+            self.assertTrue(window._toggle_button.property("loading"))
+            self.assertFalse(window._toggle_button.isEnabled())
+            self.assertEqual(window._toggle_button.accessibleName(), "Loading music instruments")
+
+            window._set_status("Listening · starting Pop909 instruments", True)
+            self.assertTrue(window._startup_pending)
+            self.assertTrue(window._toggle_button.property("loading"))
+
+            window._set_status("Music started · 60 BPM", True)
+            self.assertTrue(window._startup_timer.isActive())
+            self.assertTrue(window._toggle_button.property("loading"))
+            self.assertFalse(window._toggle_button.isEnabled())
+
+            QTest.qWait(1050)
+            self.assertFalse(window._startup_pending)
+            self.assertFalse(window._toggle_button.property("loading"))
+            self.assertTrue(window._toggle_button.isEnabled())
+            self.assertEqual(window._toggle_button.accessibleName(), "Pause music")
+            window._set_status("Listening paused", False)
+        finally:
+            self.close_window(window)
+
     def test_edge_snap_keeps_action_group_clearance_from_corners(self) -> None:
         window = self.make_window()
         try:
@@ -189,21 +217,22 @@ class RagbaarWindowTests(unittest.TestCase):
             ]
             self.assertIn("RAGBAARHCI / SETTINGS", settings_labels)
             self.assertEqual(window._settings.instrument_titles, (
-                "Piano", "Bass", "Violin", "Elec Guitar",
+                "Piano", "Bass", "Violin", "Elec Guitar", "Sweep Pad", "Elec Piano",
             ))
             self.assertEqual(window._settings.trigger_assignments, {
                 "keyboard": 0,
                 "mouse_click": 0,
                 "mouse_move": 0,
                 "scroll": 0,
+                "accompaniment": 0,
             })
-            self.assertNotIn("accompaniment", window._settings._cards)
+            self.assertIn("accompaniment", window._settings._cards)
             for card in window._settings._cards.values():
                 self.assertFalse(card.findChild(QLabel, "triggerIcon").pixmap().isNull())
             instrument_icons = window._settings.assignment_table.findChildren(
                 QLabel, "instrumentIcon",
             )
-            self.assertEqual(len(instrument_icons), 4)
+            self.assertEqual(len(instrument_icons), 6)
             self.assertTrue(all(not icon.pixmap().isNull() for icon in instrument_icons))
             keyboard_card = window._settings._cards["keyboard"]
             movement_card = window._settings._cards["mouse_move"]
@@ -233,6 +262,12 @@ class RagbaarWindowTests(unittest.TestCase):
             self.assertTrue(window._settings.status_text.isHidden())
             self.assertEqual(window._settings.status_text.text(), "Paused")
             self.assertEqual(window._settings.trigger_text.text(), "No active triggers")
+            window._set_status("Loading instruments", True)
+            self.assertTrue(all(not card.isEnabled() for card in window._settings._cards.values()))
+            window._settings._assignment_dropped("mouse_move", 3)
+            self.assertEqual(window._settings.trigger_assignments["mouse_move"], 0)
+            window._set_status("Listening paused", False)
+            self.assertTrue(all(card.isEnabled() for card in window._settings._cards.values()))
             window._settings._assignment_dropped("mouse_move", 3)
             self.assertEqual(window._settings.trigger_assignments["mouse_move"], 3)
             keyboard_card = window._settings._cards["keyboard"]

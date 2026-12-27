@@ -25,7 +25,7 @@ int main(int argumentCount, char* arguments[])
             juce::File(juce::String::fromUTF8(arguments[1])),
             juce::File(juce::String::fromUTF8(arguments[2])));
 
-        constexpr std::array<const char*, 11> expectedNames {
+        constexpr std::array<const char*, 12> expectedNames {
             "Acoustic Piano",
             "Fingered Electric Bass",
             "Picked Electric Bass",
@@ -34,6 +34,7 @@ int main(int argumentCount, char* arguments[])
             "Warm Electric Guitar",
             "Rhodes Electric Piano",
             "Wurlitzer-style Electric Piano (E.Piano 2)",
+            "Sweep Pad",
             "Soft Sine",
             "Warm Sine",
             "Tone FM Bass"

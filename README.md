@@ -43,11 +43,15 @@ or click. Use **More** to show status, privacy details, and active triggers;
 and accompaniment as soon as its model/audio are ready. It runs on a
 60 BPM sixteenth-note grid by default; adjust tempo live from 50–120 BPM with the
 overlay slider. Set the app-wide playback volume independently with the
-volume slider (0–100%, default 100%). Choose Upright Piano, Electric Piano,
-Sweep Pad, Electric Guitar, Violin, or Bass Guitar from the instrument menu. Bass notes are voiced one octave
-lower, and pad/violin accompaniment is reduced to avoid a crowded arrangement. Melody velocity is boosted while
-accompaniment remains softer. New triggers guide the melody while accompaniment
-continues. Mouse movement is sampled at
+volume slider (0–100%, default 100%). In Settings, assign keyboard, mouse, scroll,
+and generated accompaniment to Piano, Fingered Bass, Violin, Clean Electric
+Guitar, Sweep Pad, or Rhodes Electric Piano. Generated accompaniment defaults to
+Piano and can be reassigned with its own card. Reassignment is available only
+while playback is paused. Bass notes are voiced one octave lower; pad and violin
+accompaniment are reduced to avoid a crowded arrangement. Melody velocity is
+boosted while accompaniment remains softer. New triggers guide the melody while
+accompaniment continues. The play control remains gray during model and audio
+startup, then changes to pause once generation is ready. Mouse movement is sampled at
 80 ms, ignores under-18 px jitter, groups motion into eight directions, and only
 re-triggers after a confirmed turn. Released melody notes sustain for 150 ms;
 scroll notes release after 350 ms without further scroll activity. **Pause

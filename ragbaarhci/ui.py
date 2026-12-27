@@ -188,6 +188,7 @@ class _TriggerCard(QFrame):
     def __init__(self, source: str, title: str, icon: QPixmap) -> None:
         super().__init__()
         self.source = source
+        self.title = title
         self.selection: int | None = None
         self.assignment_changed: Callable[[str, int], None] | None = None
         self._drag_start: QPoint | None = None
@@ -197,6 +198,7 @@ class _TriggerCard(QFrame):
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.setToolTip(f"Drag {title} to an instrument")
         self.setAccessibleName(f"{title} trigger; draggable")
+        self._drag_enabled = True
         row = QHBoxLayout(self)
         row.setContentsMargins(10, 6, 10, 6)
         row.setSpacing(8)
@@ -215,14 +217,29 @@ class _TriggerCard(QFrame):
         row.addWidget(name)
         self.setFixedWidth(row.sizeHint().width())
 
+    def set_drag_enabled(self, enabled: bool) -> None:
+        self._drag_enabled = bool(enabled)
+        self.setEnabled(self._drag_enabled)
+        self.setCursor(
+            Qt.CursorShape.OpenHandCursor if self._drag_enabled
+            else Qt.CursorShape.ForbiddenCursor
+        )
+        if self._drag_enabled:
+            self.setToolTip(f"Drag {self.title} to an instrument")
+            self.setAccessibleName(f"{self.title} trigger; draggable")
+        else:
+            self.setToolTip("Pause music generation to reassign triggers")
+            self.setAccessibleName(f"{self.title} trigger; assignment unavailable while playing")
+
     def mousePressEvent(self, event: QMouseEvent) -> None:
-        if event.button() == Qt.MouseButton.LeftButton:
+        if self._drag_enabled and event.button() == Qt.MouseButton.LeftButton:
             self._drag_start = event.position().toPoint()
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         if (
-            self._drag_start is None
+            not self._drag_enabled
+            or self._drag_start is None
             or not event.buttons() & Qt.MouseButton.LeftButton
             or (event.position().toPoint() - self._drag_start).manhattanLength()
             < QApplication.startDragDistance()
@@ -376,9 +393,15 @@ class _SettingsWindow(QDialog):
         ("mouse_move", "Mouse movement", "mouse movement.png"),
         ("scroll", "Scroll", "mouse scroll.png"),
         ("mouse_click", "Mouse click", "mouse click.png"),
+        ("accompaniment", "Accompaniment", "Accomp.png"),
     )
-    instrument_titles = ("Piano", "Bass", "Violin", "Elec Guitar")
-    instrument_icons = ("piano.png", "bass.png", "violin.png", "elec-guitar.png")
+    instrument_titles = (
+        "Piano", "Bass", "Violin", "Elec Guitar", "Sweep Pad", "Elec Piano",
+    )
+    instrument_icons = (
+        "piano.png", "bass.png", "violin.png", "elec-guitar.png", "pad.png",
+        "elec-piano.png",
+    )
 
     def __init__(self, parent: RagbaarWindow, close_icon: QPixmap) -> None:
         super().__init__(parent, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint)
@@ -389,6 +412,7 @@ class _SettingsWindow(QDialog):
         self.setStyleSheet(stylesheet())
         self._icon_set = Path(__file__).resolve().parent / "assets" / "icons" / "set"
         self.trigger_assignments = dict(MusicPlayback.default_trigger_assignments)
+        self._assignment_enabled = True
         self._cards = {
             source: _TriggerCard(
                 source, title, parent._load_tinted_pixmap(self._icon_set / icon_name),
@@ -497,6 +521,13 @@ class _SettingsWindow(QDialog):
         trigger_section.addWidget(self.trigger_text)
         layout.addLayout(trigger_section)
 
+    def set_assignment_enabled(self, enabled: bool) -> None:
+        self._assignment_enabled = bool(enabled)
+        for card in self._cards.values():
+            card.set_drag_enabled(self._assignment_enabled)
+        for zone in self._drop_zones:
+            zone.setEnabled(self._assignment_enabled)
+
     def _make_instrument_row(
         self, selection: int, title: str, icon: str,
     ) -> QFrame:
@@ -520,7 +551,7 @@ class _SettingsWindow(QDialog):
         name = QLabel(title)
         name.setObjectName("instrumentTitle")
         if selection == MusicPlayback.accompaniment_instrument:
-            name.setToolTip("Accompaniment is fixed to Piano")
+            name.setToolTip("Generated accompaniment is assigned to Piano by default")
         identity_layout.addWidget(glyph)
         identity_layout.addWidget(name, 1)
         self._instrument_identities.append(identity)
@@ -532,6 +563,8 @@ class _SettingsWindow(QDialog):
         return row
 
     def _assignment_dropped(self, source: str, selection: int) -> None:
+        if not self._assignment_enabled:
+            return
         if self.trigger_assignments.get(source) == selection:
             return
         self.trigger_assignments[source] = selection
@@ -594,11 +627,15 @@ class RagbaarWindow(QWidget):
     CONTROL_GAP = 9
     EDGE_GAP = 9
     CORNER_CLEARANCE = 75
+    STARTUP_ICON_DELAY_MS = 320
 
     def __init__(self) -> None:
         super().__init__()
         self._listening = False
         self._listening_requested = False
+        self._startup_pending = False
+        self._startup_ready = False
+        self._startup_started_at = 0.0
         self._shutdown_requested = False
         self._allow_close = False
         self._edge = "right"
@@ -636,6 +673,9 @@ class RagbaarWindow(QWidget):
         self._leave_timer.setInterval(220)
         self._leave_timer.timeout.connect(self._collapse)
         self._build_ui()
+        self._startup_timer = QTimer(self)
+        self._startup_timer.setSingleShot(True)
+        self._startup_timer.timeout.connect(self._finish_startup_transition)
         self._apply_style()
         self._position_collapsed(initial=True)
         self._tray_menu = QMenu(self)
@@ -753,6 +793,8 @@ class RagbaarWindow(QWidget):
         self._toggle_button = self._make_icon_button(
             self._dock_icons["play"], "play/pause",
         )
+        self._toggle_button.setAccessibleName("Start music")
+        self._toggle_button.setProperty("loading", False)
         self._toggle_button.clicked.connect(self._toggle_listening)
         self._settings_button = self._make_icon_button(
             self._dock_icons["settings"], "settings",
@@ -1178,11 +1220,22 @@ class RagbaarWindow(QWidget):
     def _toggle_listening(self) -> None:
         if self._listening_requested:
             self._listening_requested = False
+            self._startup_pending = False
+            self._startup_ready = False
+            self._startup_timer.stop()
             self._toggle_button.setEnabled(False)
+            self._set_startup_indicator(False)
             self.stop_requested.emit()
         else:
             self._listening_requested = True
+            self._startup_pending = True
+            self._startup_ready = False
+            self._startup_started_at = time.monotonic()
+            self._startup_timer.stop()
+            self._toggle_button.setIcon(QIcon(self._dock_icons["play"]))
+            self._set_startup_indicator(True)
             self._toggle_button.setEnabled(False)
+            self._settings.set_assignment_enabled(False)
             self.start_requested.emit()
 
     @Slot()
@@ -1238,17 +1291,60 @@ class RagbaarWindow(QWidget):
     def _set_status(self, message: str, listening: bool) -> None:
         self._listening = listening
         self._listening_requested = listening
-        self._toggle_button.setEnabled(True)
-        self._toggle_button.setIcon(QIcon(
-            self._dock_icons["pause" if listening else "play"]
-        ))
-        self._toggle_button.setToolTip("play/pause")
-        self._toggle_button.setAccessibleName("play/pause")
+        self._settings.set_assignment_enabled(not listening)
         self._settings.status_text.setText(message)
+
         if not listening:
+            self._startup_timer.stop()
+            self._startup_pending = False
+            self._startup_ready = False
+            self._set_startup_indicator(False)
+            self._toggle_button.setIcon(QIcon(self._dock_icons["play"]))
+            self._toggle_button.setAccessibleName("Start music")
+            self._toggle_button.setEnabled(True)
             self._active_triggers.clear()
             self._trigger_expirations.clear()
             self._render_active_triggers()
+            return
+
+        startup_complete = (
+            message.startswith("Music started")
+            or "sound unavailable" in message.lower()
+        )
+        if self._startup_pending:
+            if startup_complete:
+                self._startup_ready = True
+                elapsed_ms = int((time.monotonic() - self._startup_started_at) * 1000)
+                remaining_ms = max(0, self.STARTUP_ICON_DELAY_MS - elapsed_ms)
+                if remaining_ms == 0:
+                    self._finish_startup_transition()
+                else:
+                    self._startup_timer.start(remaining_ms)
+            return
+
+        self._set_startup_indicator(False)
+        self._toggle_button.setIcon(QIcon(self._dock_icons["pause"]))
+        self._toggle_button.setAccessibleName("Pause music")
+        self._toggle_button.setEnabled(True)
+
+    def _set_startup_indicator(self, loading: bool) -> None:
+        self._toggle_button.setProperty("loading", loading)
+        if loading:
+            self._toggle_button.setAccessibleName("Loading music instruments")
+        self._toggle_button.setToolTip("play/pause")
+        self._toggle_button.style().unpolish(self._toggle_button)
+        self._toggle_button.style().polish(self._toggle_button)
+        self._toggle_button.update()
+
+    @Slot()
+    def _finish_startup_transition(self) -> None:
+        if not self._startup_pending or not self._startup_ready:
+            return
+        self._startup_pending = False
+        self._set_startup_indicator(False)
+        self._toggle_button.setIcon(QIcon(self._dock_icons["pause"]))
+        self._toggle_button.setAccessibleName("Pause music")
+        self._toggle_button.setEnabled(True)
 
     @Slot(str, str, str, str)
     def _show_event(self, summary: str, identifier: str, action: str, event_class: str) -> None:
