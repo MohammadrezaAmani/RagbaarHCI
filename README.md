@@ -1,121 +1,75 @@
 # RagbaarHCI
 
-A lightweight Windows desktop app that captures OS-level keyboard and mouse
-events and sonifies them with RagbaarNet's polyphonic Pop909 LSTM and a JUCE
-SoundFont piano. The PySide6 overlay and global `pynput` listeners remain separate
-from the LSTM inference worker and real-time C++ audio engine.
+<p align="center">
+  <img src="ragbaarhci/assets/icons/RagbaarIcon_Icon.png" alt="RagbaarHCI Logo" width="220"/>
+</p>
 
-## Project layout
+<p align="center"><strong>Event-Driven Music Generation for Human-Computer Interaction</strong></p>
+
+RagbaarHCI is a lightweight Windows desktop application that transforms keyboard and mouse activity into real-time music. It combines a PySide6 overlay, OS-level input capture, the Pop909 ONNX music model, and a native JUCE audio engine.
+
+## Features
+
+- Converts keyboard events, mouse movement, clicks, and scrolling into musical triggers
+- Generates melodies and accompaniment locally with the Pop909 LSTM
+- Provides piano, bass, violin, guitar, pad, and electric piano instruments
+- Supports internal JUCE audio and system MIDI outputs
+- Runs a floating, frameless, always-on-top desktop overlay
+- Keeps typed text and clipboard data outside the capture and generation pipeline
+
+## Project Structure
 
 ```text
-main.py
+main.py                         Application entry point
 ragbaarhci/
-  input_capture.py  # privacy-limited global pynput listeners
-  music_playback.py # ONNX LSTM worker and JUCE bridge wrapper
-  ui.py             # PySide6 overlay and worker-thread integration
-  assets/music/     # Pop909 ONNX model, piano-roll config, and compact seed bank
-  assets/audio/     # Upright piano and General MIDI SoundFonts with notices
+  input_capture.py              Global keyboard and mouse listeners
+  music_playback.py             ONNX inference worker
+  ui.py                         PySide6 interface and playback controls
+  assets/                       Models, seeds, SoundFonts, and UI assets
 audio/
-  CMakeLists.txt    # JUCE engine, Python bridge DLL, and audio demo
-  include/          # independent audio engine interfaces
-  src/              # engine, synthesizer, and C ABI bridge
-  demo/             # MIDI/on-screen-keyboard test interface
-requirements.txt
+  CMakeLists.txt                JUCE engine build configuration
+  include/                      Audio engine interfaces
+  src/                          Engine, synthesizer, and Python bridge
+  demo/                         Standalone MIDI and keyboard demo
+requirements.txt                Python dependencies
+RagbaarHCI.spec                 PyInstaller configuration
 ```
 
-## Run on Windows 10/11
+## Quick Start
 
-Use Python 3.12 or later in a regular interactive Windows desktop session:
+Windows 10/11, Python 3.12 or later:
 
 ```powershell
 py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
+
 cmake -S audio -B audio/build-msvc -G "Visual Studio 17 2022" -A x64
 cmake --build audio/build-msvc --target ragbaar_audio_bridge --config Release --parallel 4
+
 python main.py
 ```
 
-The floating window is frameless, draggable, and always on top. Click **Start
-listening**, switch to another application, then type, move/turn the mouse, scroll,
-or click. Use **More** to show status, privacy details, and active triggers;
-**Less** returns to the compact view. Pop909 starts with a generated melody cue
-and accompaniment as soon as its model/audio are ready. It runs on a
-60 BPM sixteenth-note grid by default; adjust tempo live from 50–120 BPM with the
-overlay slider. Set the app-wide playback volume independently with the
-volume slider (0–100%, default 100%). In Settings, assign keyboard, mouse, scroll,
-and generated accompaniment to Piano, Fingered Bass, Violin, Clean Electric
-Guitar, Sweep Pad, or Rhodes Electric Piano. By default, Keyboard, Mouse click,
-Mouse movement, and Scroll route to Rhodes Electric Piano; generated accompaniment
-routes to Piano and can be reassigned with its own card. Reassignment is available
-only while playback is paused. Bass notes are voiced one octave lower; pad and violin
-accompaniment are reduced to avoid a crowded arrangement. Melody velocity is
-boosted while accompaniment remains softer. New triggers guide the melody while
-accompaniment continues. The play control remains gray during model and audio
-startup, then changes to pause once generation is ready. Settings can route sound
-to the internal engine or an installed physical/virtual MIDI output; choose MIDI
-devices while paused. Mouse movement is sampled at
-80 ms, ignores under-18 px jitter, groups motion into eight directions, and only
-re-triggers after a confirmed turn. Released melody notes sustain for 150 ms;
-scroll notes release after 350 ms without further scroll activity. **Pause
-listening** stops capture, inference, and playback; collapsing the overlay does
-not interrupt them. Closing the window stops listeners and the music worker.
+Click **Start listening** after the application opens. Use the overlay controls to pause playback, adjust tempo and volume, or configure instruments and MIDI output.
 
-## JUCE synthesizer prototype
+## Audio Engine
 
-The C++ engine is built and tested separately from the Python overlay for now.
-It includes a sampled piano, a lightweight polyphonic synth fallback,
-audio-device management, MIDI input, and an on-screen piano. See [`audio/README.md`](audio/README.md) for build steps,
-architecture, and the JUCE licensing note.
+The native audio component is built separately from the Python interface. It includes JUCE audio-device management, sampled and synthesized instruments, a lock-free command queue, and a C ABI bridge for the desktop app.
 
-## Privacy and capture limits
+For standalone build and demo instructions, see [`audio/README.md`](audio/README.md).
 
-- Keyboard output contains only special-key names or Windows virtual-key IDs,
-  plus `press` / `release`. The code does not read `KeyCode.char`, typed text,
-  clipboard contents, or window contents.
-- Mouse movement is sampled at most once every 80 ms; direction changes are
-  confirmed across two samples, and wheel scroll plus left/right/middle clicks
-  are captured.
-- Key IDs and event categories are held only in memory while notes are mapped;
-  no typed characters are sent to the LSTM. Input events are not written to disk
-  or sent over a network.
-- Capture starts only after the visible **Start listening** control is used.
-- `pynput` uses Windows input hooks for the current interactive desktop. It
-  cannot capture input on the secure desktop (for example, the UAC consent
-  screen), a locked screen, or a different logged-in Windows session. Windows
-  security/integrity policies may also restrict visibility into elevated apps.
-  If startup reports an error, the app displays the listener exception instead
-  of falling back to app-local event handling.
+## Privacy
 
-## Real-input acceptance check
+Global capture is opt-in and limited to event metadata:
 
-This check must be performed interactively on Windows; emitting synthetic input
-or unit tests cannot prove global-hook behavior:
+- Typed characters are not read or stored.
+- Clipboard contents and window contents are not accessed.
+- Keyboard capture records special-key names or Windows virtual-key IDs only.
+- Mouse capture is limited to sampled movement, direction, scroll, and button events.
+- Input events remain in memory and are not sent over a network.
 
-1. Launch the app and move it to a screen corner. Start listening.
-2. Focus Notepad or a browser, type a few keys, and press/release a modifier or
-   arrow key. Confirm the overlay updates with key IDs/event types and no typed
-   characters.
-3. With that other application still focused, move the pointer and click its
-   left, right, and middle buttons. Confirm movement summaries and click events
-   appear without making the UI sluggish.
-4. Scroll in the focused app and confirm a short scroll trigger appears. Pause
-   listening and continue typing/moving/clicking; confirm no triggers appear.
-   Start again and confirm capture resumes.
-5. Collapse and expand while listening; confirm capture continues. Close the
-   overlay and confirm it exits without a hanging process or listener thread.
+Windows secure desktop, lock-screen, and cross-session restrictions may prevent global hooks from observing input in those contexts.
 
-The milestone is not verified as passing until those steps have been run on the
-target Windows machine. This development environment cannot itself prove
-capture while another native application is focused.
+## Related Project
 
-## RagbaarNet model and audio bridge
-
-The desktop worker uses the Pop909 piano-roll LSTM used by RagbaarNet's
-`PianistMusician`. A compact seed bank is extracted from the original dataset;
-the full dataset and PyTorch checkpoint are not needed at runtime. The Python
-worker performs CPU inference away from the Qt and JUCE audio threads; it passes
-generated MIDI pitches through `RagbaarAudioBridge.dll` into the JUCE command queue. The model
-receives no key text. Build the bridge with the CMake commands above before
-starting the desktop app. See [`audio/README.md`](audio/README.md) for the
-standalone piano/MIDI test app and JUCE licensing information.
+RagbaarHCI is part of the [RagbaarNet](https://github.com/poripouria/RagbaarNet) real-time event-driven music generation platform.
