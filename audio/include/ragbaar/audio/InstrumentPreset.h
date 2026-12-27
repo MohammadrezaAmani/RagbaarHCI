@@ -21,6 +21,7 @@ struct InstrumentPreset
     float chorusMix = 0.0f;
     float chorusRateHz = 0.25f;
     float chorusDepth = 0.12f;
+    float maximumHeldNoteSeconds = 0.0f;
 };
 
 InstrumentPreset makeAcousticPianoPreset();

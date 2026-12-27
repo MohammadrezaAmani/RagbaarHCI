@@ -65,6 +65,7 @@ private:
     std::atomic<int> currentChannel_ { 1 };
     std::atomic<float> masterVolume_ { 1.0f };
     std::atomic<std::uint64_t> droppedCommands_ { 0 };
+    std::atomic<std::uint32_t> emergencyAllNotesOffMask_ { 0 };
     juce::AudioBuffer<float> renderBuffer_;
     juce::AudioBuffer<float> reverbSendBuffer_;
     juce::Reverb reverb_;

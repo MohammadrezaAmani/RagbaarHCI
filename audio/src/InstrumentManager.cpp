@@ -1,6 +1,7 @@
 #include "ragbaar/audio/InstrumentManager.h"
 
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace ragbaar::audio
@@ -19,6 +20,9 @@ struct InstrumentManager::ProcessingState
     {
         const auto blockSize = static_cast<juce::uint32>(juce::jmax(1, maximumBlockSize));
         buffer.setSize(2, static_cast<int>(blockSize), false, true, true);
+        maximumHeldNoteSamples = preset.maximumHeldNoteSeconds > 0.0f
+                               ? static_cast<std::uint64_t>(sampleRate * preset.maximumHeldNoteSeconds)
+                               : 0;
 
         const juce::dsp::ProcessSpec filterSpec {
             sampleRate, blockSize, 1
@@ -69,6 +73,7 @@ struct InstrumentManager::ProcessingState
     std::array<juce::dsp::IIR::Filter<float>, 2> highPassFilters;
     std::array<juce::dsp::IIR::Filter<float>, 2> peakFilters;
     std::unique_ptr<juce::dsp::Chorus<float>> chorus;
+    std::uint64_t maximumHeldNoteSamples = 0;
 };
 
 InstrumentManager::InstrumentManager() = default;
@@ -112,6 +117,12 @@ void InstrumentManager::prepare(double sampleRate, int maximumBlockSize)
 
 void InstrumentManager::processCommand(const AudioCommand& command) noexcept
 {
+    const auto clearHeldNotes = [this](int midiChannel)
+    {
+        for (auto& note : heldNotes_[static_cast<std::size_t>(midiChannel - 1)])
+            note = {};
+    };
+
     if (command.type == CommandType::selectInstrument)
     {
         const auto nextIndex = command.instrumentIndex;
@@ -119,13 +130,14 @@ void InstrumentManager::processCommand(const AudioCommand& command) noexcept
         if (nextIndex < 0 || nextIndex >= getInstrumentCount())
             return;
 
-        const auto releaseChannel = [this, nextIndex](int midiChannel)
+        const auto releaseChannel = [this, nextIndex, &clearHeldNotes](int midiChannel)
         {
             auto& currentIndex = channelInstrumentIndexes_[static_cast<std::size_t>(midiChannel - 1)];
             if (currentIndex >= 0 && currentIndex < getInstrumentCount()
                 && currentIndex != nextIndex)
             {
                 instruments_[static_cast<std::size_t>(currentIndex)]->allNotesOff(midiChannel);
+                clearHeldNotes(midiChannel);
             }
             currentIndex = nextIndex;
         };
@@ -148,15 +160,49 @@ void InstrumentManager::processCommand(const AudioCommand& command) noexcept
     {
         for (auto& instrument : instruments_)
             instrument->handleCommand(command);
+        if (command.type == CommandType::allNotesOff)
+            for (int midiChannel = 1; midiChannel <= 16; ++midiChannel)
+                clearHeldNotes(midiChannel);
         return;
     }
 
     const auto channel = static_cast<int>(command.channel);
     if (channel < 1 || channel > static_cast<int>(channelInstrumentIndexes_.size()))
         return;
-    const auto index = channelInstrumentIndexes_[static_cast<std::size_t>(channel - 1)];
-    if (index >= 0 && index < getInstrumentCount())
-        instruments_[static_cast<std::size_t>(index)]->handleCommand(command);
+    const auto channelIndex = static_cast<std::size_t>(channel - 1);
+    const auto index = channelInstrumentIndexes_[channelIndex];
+    if (index < 0 || index >= getInstrumentCount())
+        return;
+
+    instruments_[static_cast<std::size_t>(index)]->handleCommand(command);
+    if (command.type == CommandType::allNotesOff)
+    {
+        clearHeldNotes(channel);
+        return;
+    }
+
+    const auto isNoteOff = command.type == CommandType::noteOff
+                        || (command.type == CommandType::noteOn && command.velocity <= 0.0f);
+    if (command.type != CommandType::noteOn && !isNoteOff)
+        return;
+
+    auto& held = heldNotes_[channelIndex][command.note];
+    if (isNoteOff)
+    {
+        if (held.noteOnCount > 0)
+            --held.noteOnCount;
+        if (held.noteOnCount == 0)
+            held = {};
+        return;
+    }
+
+    if (held.noteOnCount == 0)
+    {
+        held.heldSamples = 0;
+        held.instrumentIndex = index;
+    }
+    if (held.noteOnCount < std::numeric_limits<std::uint16_t>::max())
+        ++held.noteOnCount;
 }
 
 void InstrumentManager::render(juce::AudioBuffer<float>& output, int numSamples) noexcept
@@ -177,6 +223,40 @@ void InstrumentManager::renderInternal(juce::AudioBuffer<float>& output,
 {
     if (numSamples <= 0)
         return;
+
+    for (std::size_t channelIndex = 0; channelIndex < heldNotes_.size(); ++channelIndex)
+    {
+        auto& channelNotes = heldNotes_[channelIndex];
+        auto hasExpiredNote = false;
+        int ownerInstrument = -1;
+        for (auto& note : channelNotes)
+        {
+            if (note.noteOnCount == 0 || note.instrumentIndex < 0
+                || note.instrumentIndex >= getInstrumentCount())
+                continue;
+
+            const auto timeoutSamples = processingStates_[
+                static_cast<std::size_t>(note.instrumentIndex)]->maximumHeldNoteSamples;
+            if (timeoutSamples == 0)
+                continue;
+
+            note.heldSamples += static_cast<std::uint64_t>(numSamples);
+            if (note.heldSamples >= timeoutSamples)
+            {
+                hasExpiredNote = true;
+                ownerInstrument = note.instrumentIndex;
+                break;
+            }
+        }
+
+        if (hasExpiredNote)
+        {
+            instruments_[static_cast<std::size_t>(ownerInstrument)]->allNotesOff(
+                static_cast<int>(channelIndex) + 1);
+            for (auto& note : channelNotes)
+                note = {};
+        }
+    }
 
     for (std::size_t index = 0; index < instruments_.size(); ++index)
     {

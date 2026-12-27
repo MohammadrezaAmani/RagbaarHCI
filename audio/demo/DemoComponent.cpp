@@ -134,6 +134,11 @@ void PianoKeyboardComponent::mouseUp(const juce::MouseEvent&)
     setActiveNote(-1);
 }
 
+void PianoKeyboardComponent::mouseCaptureLost()
+{
+    setActiveNote(-1);
+}
+
 int PianoKeyboardComponent::noteAt(juce::Point<float> position) const noexcept
 {
     const auto whiteWidth = static_cast<float>(getWidth()) / 21.0f;
@@ -175,11 +180,14 @@ void PianoKeyboardComponent::setActiveNote(int note) noexcept
         return;
 
     if (activeNote_ >= 0)
-        engine_.noteOff(activeNote_);
+        engine_.noteOff(activeNoteChannel_, activeNote_);
 
     activeNote_ = note;
     if (activeNote_ >= 0)
-        engine_.noteOn(activeNote_, 0.8f);
+    {
+        activeNoteChannel_ = engine_.getCurrentChannel();
+        engine_.noteOn(activeNoteChannel_, activeNote_, 0.8f);
+    }
 
     repaint();
 }
@@ -318,6 +326,7 @@ void DemoComponent::selectMidiInput(int itemId)
         devices.setMidiInputDeviceEnabled(activeMidiInput_, false);
         activeMidiInput_.clear();
     }
+    engine_.allNotesOff();
 
     const auto index = itemId - 1;
     if (index < 0 || index >= midiInputNames_.size())

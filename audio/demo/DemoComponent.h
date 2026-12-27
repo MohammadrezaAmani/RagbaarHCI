@@ -18,6 +18,7 @@ public:
     void mouseDown(const juce::MouseEvent& event) override;
     void mouseDrag(const juce::MouseEvent& event) override;
     void mouseUp(const juce::MouseEvent& event) override;
+    void mouseCaptureLost() override;
 
 private:
     int noteAt(juce::Point<float> position) const noexcept;
@@ -28,6 +29,7 @@ private:
 
     AudioEngine& engine_;
     int activeNote_ = -1;
+    int activeNoteChannel_ = 1;
 };
 
 class DemoComponent final : public juce::Component,

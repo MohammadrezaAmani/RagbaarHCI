@@ -104,6 +104,39 @@ int main()
         return 1;
     }
 
+    InstrumentManager watchdogManager;
+    auto watchdogInstrument = std::make_unique<TestInstrument>("Watchdog");
+    auto* watchdogState = watchdogInstrument.get();
+    InstrumentPreset watchdogPreset;
+    watchdogPreset.name = "Watchdog";
+    watchdogPreset.maximumHeldNoteSeconds = 0.1f;
+    watchdogManager.addInstrument(std::move(watchdogInstrument), watchdogPreset);
+    watchdogManager.prepare(1000.0, 64);
+
+    command = {};
+    command.type = CommandType::noteOn;
+    command.channel = 1;
+    command.note = 60;
+    command.velocity = 0.8f;
+    watchdogManager.processCommand(command);
+    output.clear();
+    reverbSend.clear();
+    watchdogManager.render(output, reverbSend, 64);
+    if (watchdogState->allNotesOffCount != 0)
+    {
+        std::cerr << "Note watchdog released a note before its configured timeout\n";
+        return 1;
+    }
+
+    output.clear();
+    reverbSend.clear();
+    watchdogManager.render(output, reverbSend, 64);
+    if (watchdogState->allNotesOffCount != 1)
+    {
+        std::cerr << "Missing note-off did not trigger the configured safety release\n";
+        return 1;
+    }
+
     std::cout << "Instrument switching releases voices and renders tails\n";
     return 0;
 }

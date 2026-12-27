@@ -64,6 +64,11 @@ public:
         return true;
     }
 
+    bool hasItems() const noexcept
+    {
+        return enqueuePosition_.load(std::memory_order_acquire) != dequeuePosition_;
+    }
+
     bool tryPop(T& value) noexcept
     {
         const auto position = dequeuePosition_;

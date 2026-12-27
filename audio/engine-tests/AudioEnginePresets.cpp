@@ -1,9 +1,13 @@
 #include "ragbaar/audio/AudioEngine.h"
 #include "ragbaar/audio/SoundFontPiano.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <iostream>
+#include <memory>
+#include <utility>
+#include <vector>
 
 int main(int argumentCount, char* arguments[])
 {
@@ -98,6 +102,52 @@ int main(int argumentCount, char* arguments[])
                 soundfontTemplate, preset.name, preset.bank, preset.program);
             if (!verifyNoteOutput(instrument, preset.name))
                 return 1;
+        }
+
+        const auto presetList = makeGeneralMidiInstrumentPresets();
+        const auto bassPreset = *std::find_if(
+            presetList.begin(), presetList.end(),
+            [](const InstrumentPreset& preset) { return preset.program == 33; });
+        const auto renderBassNotes = [&soundfontTemplate, bassPreset](std::vector<int> notes)
+        {
+            constexpr int sampleCount = 4096;
+            InstrumentManager manager;
+            auto bass = std::make_unique<SoundFontInstrument>(
+                soundfontTemplate, bassPreset.name, bassPreset.bank, bassPreset.program);
+            manager.addInstrument(std::move(bass), bassPreset);
+            manager.prepare(44100.0, sampleCount);
+            for (const auto note : notes)
+            {
+                AudioCommand noteOn;
+                noteOn.type = CommandType::noteOn;
+                noteOn.channel = 1;
+                noteOn.note = static_cast<std::uint8_t>(note);
+                noteOn.velocity = 0.75f;
+                manager.processCommand(noteOn);
+            }
+
+            juce::AudioBuffer<float> rendered(2, sampleCount);
+            juce::AudioBuffer<float> reverbSend(2, sampleCount);
+            rendered.clear();
+            reverbSend.clear();
+            manager.render(rendered, reverbSend, sampleCount);
+            std::vector<float> samples(static_cast<std::size_t>(sampleCount) * 2U);
+            for (int channel = 0; channel < 2; ++channel)
+                std::copy_n(rendered.getReadPointer(channel), sampleCount,
+                            samples.begin() + static_cast<std::size_t>(channel) * sampleCount);
+            return samples;
+        };
+
+        const auto singleBassNote = renderBassNotes({ 36 });
+        const auto overlappingBassNotes = renderBassNotes({ 36, 48 });
+        auto polyphonyDifference = 0.0;
+        for (std::size_t sample = 0; sample < singleBassNote.size(); ++sample)
+            polyphonyDifference += std::abs(
+                overlappingBassNotes[sample] - singleBassNote[sample]);
+        if (polyphonyDifference < 1.0e-5)
+        {
+            std::cerr << "Fingered bass did not render overlapping notes\n";
+            return 1;
         }
     }
     catch (const std::exception& error)

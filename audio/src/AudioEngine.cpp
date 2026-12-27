@@ -272,6 +272,23 @@ void AudioEngine::audioDeviceIOCallbackWithContext(
         for (int processed = 0; processed < 256 && commands_.tryPop(command); ++processed)
             instruments_.processCommand(command);
 
+        if (!commands_.hasItems())
+        {
+            const auto emergencyMask = emergencyAllNotesOffMask_.exchange(
+                0, std::memory_order_acq_rel);
+            for (int channel = 1; channel <= 16; ++channel)
+            {
+                const auto channelMask = std::uint32_t { 1 } << (channel - 1);
+                if ((emergencyMask & channelMask) == 0)
+                    continue;
+
+                AudioCommand releaseCommand;
+                releaseCommand.type = CommandType::allNotesOff;
+                releaseCommand.channel = static_cast<std::uint8_t>(channel);
+                instruments_.processCommand(releaseCommand);
+            }
+        }
+
         instruments_.render(renderBuffer_, reverbSendBuffer_, blockSize);
         if (renderBuffer_.getNumChannels() >= 2)
         {
@@ -342,6 +359,15 @@ bool AudioEngine::enqueue(const AudioCommand& command) noexcept
 {
     if (commands_.tryPush(command))
         return true;
+
+    if (command.type == CommandType::noteOff
+        || command.type == CommandType::allNotesOff)
+    {
+        const auto mask = command.channel == 0
+                        ? 0x0000ffffU
+                        : std::uint32_t { 1 } << (command.channel - 1);
+        emergencyAllNotesOffMask_.fetch_or(mask, std::memory_order_release);
+    }
 
     droppedCommands_.fetch_add(1, std::memory_order_relaxed);
     return false;
