@@ -8,6 +8,7 @@ from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QGridLayout, QLabel
 
+from ragbaarhci.design_tokens import BORDER_WIDTH, RADII
 from ragbaarhci.ui import RagbaarWindow
 
 
@@ -49,6 +50,12 @@ class RagbaarWindowTests(unittest.TestCase):
             self.assertEqual(window._orb.accessibleName(), "RagbaarHCI")
             self.assertEqual(window._close_button.objectName(), "dockButton")
             self.assertFalse(window._volume_icon.pixmap().isNull())
+            self.assertTrue(window._tray_icon.isVisible())
+            self.assertEqual(
+                [action.text() for action in window._tray_menu.actions()],
+                ["Start music", "", "Exit"],
+            )
+            self.assertFalse(window._settings_button.property("active"))
             for icon in window._dock_icons.values():
                 self.assertFalse(icon.isNull())
 
@@ -110,6 +117,34 @@ class RagbaarWindowTests(unittest.TestCase):
                 self.app.processEvents()
                 time.sleep(0.01)
             self.assertEqual(window._worker._music.volume_percent, 42)
+        finally:
+            self.close_window(window)
+
+    def test_tray_play_action_tracks_playback_and_settings_indicator(self) -> None:
+        window = self.make_window()
+        try:
+            window.start_requested.disconnect()
+            window.stop_requested.disconnect()
+            self.assertEqual(window._tray_play_action.text(), "Start music")
+            window._tray_play_action.trigger()
+            self.assertEqual(window._tray_play_action.text(), "Starting music…")
+            self.assertFalse(window._tray_play_action.isEnabled())
+
+            window._set_status("Music started · 60 BPM", True)
+            window._finish_startup_transition()
+            self.assertEqual(window._tray_play_action.text(), "Pause music")
+            self.assertTrue(window._tray_play_action.isEnabled())
+            window._set_status("Listening paused", False)
+            self.assertEqual(window._tray_play_action.text(), "Start music")
+
+            window._toggle_settings()
+            self.assertTrue(window._settings.isVisible())
+            self.assertTrue(window._settings_button.property("active"))
+            window._toggle_settings()
+            self.assertFalse(window._settings.isVisible())
+            self.assertFalse(window._settings_button.property("active"))
+            self.assertEqual(RADII["drop_zone"], RADII["trigger_card"] + BORDER_WIDTH)
+            self.assertEqual(RADII["assignment_table"], RADII["drop_zone"] + BORDER_WIDTH)
         finally:
             self.close_window(window)
 
@@ -210,6 +245,7 @@ class RagbaarWindowTests(unittest.TestCase):
             window._toggle_settings()
             self.app.processEvents()
             self.assertTrue(window._settings.isVisible())
+            self.assertTrue(window._settings_button.property("active"))
             self.assertEqual(window._settings.tempo_slider.minimum(), 50)
             self.assertEqual(window._settings.tempo_slider.maximum(), 120)
             settings_labels = [
@@ -278,6 +314,7 @@ class RagbaarWindowTests(unittest.TestCase):
             window._close_for_drag(orb_position)
             self.assertFalse(window._controls.isVisible())
             self.assertFalse(window._settings.isVisible())
+            self.assertFalse(window._settings_button.property("active"))
             self.assertEqual(window.size().width(), window.ORB_SIZE + 2 * window.GLOW_EXTENT)
             self.assertEqual(window._orb.mapToGlobal(window._orb.rect().topLeft()), orb_position)
 

@@ -23,7 +23,19 @@ COLORS = {
 }
 
 SPACING = {"tight": 6, "control": 9, "section": 12, "panel": 16, "window": 20}
-RADII = {"control": 8, "button": 10, "panel": 14, "window": 18}
+BORDER_WIDTH = 1
+TRIGGER_CARD_RADIUS = 9
+DROP_ZONE_RADIUS = TRIGGER_CARD_RADIUS + BORDER_WIDTH
+ASSIGNMENT_TABLE_RADIUS = DROP_ZONE_RADIUS + BORDER_WIDTH
+RADII = {
+    "control": 8,
+    "trigger_card": TRIGGER_CARD_RADIUS,
+    "drop_zone": DROP_ZONE_RADIUS,
+    "assignment_table": ASSIGNMENT_TABLE_RADIUS,
+    "button": 10,
+    "panel": 14,
+    "window": 18,
+}
 MOTION_MS = {"hover": 130, "press": 90, "component": 170, "panel": 240}
 
 
@@ -76,8 +88,8 @@ def stylesheet() -> str:
         QLabel#privacy {{ color: {color['text_muted']}; font-size: 10px; }}
         QFrame#assignmentTable {{
             background: rgba(17, 23, 31, 170);
-            border: 1px solid {color['border_soft']};
-            border-radius: {radius['panel']}px;
+            border: {BORDER_WIDTH}px solid {color['border_soft']};
+            border-radius: {radius['assignment_table']}px;
         }}
         QFrame#instrumentRow {{
             background: transparent;
@@ -89,14 +101,14 @@ def stylesheet() -> str:
         QLabel#instrumentTitle {{ color: {color['text_secondary']}; font-size: 11px; font-weight: 700; }}
         QFrame#assignmentDropZone {{
             background: rgba(255, 255, 255, 5);
-            border: 1px dashed rgba(137, 157, 182, 90);
-            border-radius: {radius['control']}px;
+            border: {BORDER_WIDTH}px dashed rgba(137, 157, 182, 90);
+            border-radius: {radius['drop_zone']}px;
         }}
         QFrame#assignmentDropZone[dropActive="true"] {{ border-color: {color['accent']}; }}
         QFrame#triggerCard {{
             background: {color['panel']};
-            border: 1px solid {color['border']};
-            border-radius: 9px;
+            border: {BORDER_WIDTH}px solid {color['border']};
+            border-radius: {radius['trigger_card']}px;
         }}
         QFrame#triggerCard:hover {{ background: {color['panel_hover']}; border-color: #526174; }}
         QFrame#triggerCard:focus {{ border: 1px solid {color['focus']}; }}
@@ -179,6 +191,11 @@ def stylesheet() -> str:
         }}
         QMenu#trayMenu::item:selected {{
             background: {color['surface_hover']};
+        }}
+        QMenu#trayMenu::separator {{
+            height: 1px;
+            background: {color['border']};
+            margin: 4px 8px;
         }}
 
         QFrame#volumeCapsule QSlider::groove:vertical {{

@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
     QSlider, QSystemTrayIcon, QToolTip, QVBoxLayout, QWidget,
 )
 
-from ragbaarhci.design_tokens import SPACING, stylesheet
+from ragbaarhci.design_tokens import COLORS, SPACING, stylesheet
 from ragbaarhci.input_capture import CapturedInput, InputCapture
 from ragbaarhci.music_playback import MusicPlayback
 
@@ -661,6 +661,9 @@ class RagbaarWindow(QWidget):
             name: self._load_tinted_pixmap(icon_set / f"{name}.png")
             for name in ("close", "minimize", "pause", "play", "settings", "volume")
         }
+        self._dock_icons["settings_active"] = self._load_tinted_pixmap(
+            icon_set / "settings.png", QColor(COLORS["accent"]),
+        )
         self._volume_icons = {
             "off": self._load_tinted_pixmap(icon_set / "volume - off.png"),
             "mid": self._load_tinted_pixmap(icon_set / "volume - mid.png"),
@@ -680,6 +683,14 @@ class RagbaarWindow(QWidget):
         self._position_collapsed(initial=True)
         self._tray_menu = QMenu(self)
         self._tray_menu.setObjectName("trayMenu")
+        self._tray_play_action = QAction(
+            QIcon(self._dock_icons["play"]), "Start music", self,
+        )
+        self._tray_play_action.triggered.connect(
+            lambda _checked=False: self._toggle_listening()
+        )
+        self._tray_menu.addAction(self._tray_play_action)
+        self._tray_menu.addSeparator()
         self._exit_action = QAction("Exit", self)
         self._exit_action.triggered.connect(self.close)
         self._tray_menu.addAction(self._exit_action)
@@ -687,6 +698,8 @@ class RagbaarWindow(QWidget):
         self._tray_icon = QSystemTrayIcon(QIcon(tray_icon), self)
         self._tray_icon.setToolTip("RagbaarHCI")
         self._tray_icon.activated.connect(self._handle_tray_activation)
+        self._tray_icon.show()
+        self._refresh_tray_action()
 
         self._thread = QThread(self)
         self._worker = CaptureWorker()
@@ -719,7 +732,9 @@ class RagbaarWindow(QWidget):
         return QPixmap.fromImage(reader.read())
 
     @classmethod
-    def _load_tinted_pixmap(cls, path: Path) -> QPixmap:
+    def _load_tinted_pixmap(
+        cls, path: Path, tint: QColor | None = None,
+    ) -> QPixmap:
         source = cls._load_asset_pixmap(path, 128)
         if source.isNull():
             return source
@@ -728,7 +743,9 @@ class RagbaarWindow(QWidget):
         painter = QPainter(tinted)
         painter.drawPixmap(0, 0, source)
         painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
-        painter.fillRect(tinted.rect(), QColor(255, 255, 255, 255))
+        painter.fillRect(
+            tinted.rect(), tint if tint is not None else QColor(255, 255, 255, 255),
+        )
         painter.end()
         return tinted
 
@@ -1033,6 +1050,8 @@ class RagbaarWindow(QWidget):
             self._leave_timer.stop()
         elif settings is not None and watched is settings and event.type() == QEvent.Type.Leave:
             self._leave_timer.start()
+        elif settings is not None and watched is settings and event.type() == QEvent.Type.Hide:
+            self._set_settings_indicator(False)
         if watched is self._orb:
             if event.type() == QEvent.Type.MouseButtonPress:
                 mouse_event = event
@@ -1225,6 +1244,7 @@ class RagbaarWindow(QWidget):
             self._startup_timer.stop()
             self._toggle_button.setEnabled(False)
             self._set_startup_indicator(False)
+            self._refresh_tray_action()
             self.stop_requested.emit()
         else:
             self._listening_requested = True
@@ -1236,6 +1256,7 @@ class RagbaarWindow(QWidget):
             self._set_startup_indicator(True)
             self._toggle_button.setEnabled(False)
             self._settings.set_assignment_enabled(False)
+            self._refresh_tray_action()
             self.start_requested.emit()
 
     @Slot()
@@ -1251,7 +1272,6 @@ class RagbaarWindow(QWidget):
     @Slot()
     def _restore_from_tray(self) -> None:
         self._tray_menu.hide()
-        self._tray_icon.hide()
         self.show()
         self.raise_()
         self.activateWindow()
@@ -1267,6 +1287,7 @@ class RagbaarWindow(QWidget):
     def _toggle_settings(self) -> None:
         if self._settings.isVisible():
             self._settings.hide()
+            self._set_settings_indicator(False)
             return
         self._settings.adjustSize()
         bounds = self._available_geometry()
@@ -1284,8 +1305,30 @@ class RagbaarWindow(QWidget):
         self._settings.move(x, y)
         self._settings.show()
         self._settings.raise_()
+        self._set_settings_indicator(True)
         self._leave_timer.stop()
 
+    def _set_settings_indicator(self, active: bool) -> None:
+        icon_name = "settings_active" if active else "settings"
+        state_text = "Close settings" if active else "settings"
+        self._settings_button.setIcon(QIcon(self._dock_icons[icon_name]))
+        self._settings_button.setToolTip(state_text)
+        self._settings_button.setAccessibleName(state_text)
+        self._settings_button.setProperty("active", bool(active))
+        self._settings_button.style().unpolish(self._settings_button)
+        self._settings_button.style().polish(self._settings_button)
+        self._settings_button.update()
+
+    def _refresh_tray_action(self) -> None:
+        if self._listening_requested:
+            text, icon = "Pause music", "pause"
+        else:
+            text, icon = "Start music", "play"
+        if self._startup_pending:
+            text = "Starting music…"
+        self._tray_play_action.setText(text)
+        self._tray_play_action.setIcon(QIcon(self._dock_icons[icon]))
+        self._tray_play_action.setEnabled(self._toggle_button.isEnabled())
 
     @Slot(str, bool)
     def _set_status(self, message: str, listening: bool) -> None:
@@ -1302,6 +1345,7 @@ class RagbaarWindow(QWidget):
             self._toggle_button.setIcon(QIcon(self._dock_icons["play"]))
             self._toggle_button.setAccessibleName("Start music")
             self._toggle_button.setEnabled(True)
+            self._refresh_tray_action()
             self._active_triggers.clear()
             self._trigger_expirations.clear()
             self._render_active_triggers()
@@ -1326,6 +1370,7 @@ class RagbaarWindow(QWidget):
         self._toggle_button.setIcon(QIcon(self._dock_icons["pause"]))
         self._toggle_button.setAccessibleName("Pause music")
         self._toggle_button.setEnabled(True)
+        self._refresh_tray_action()
 
     def _set_startup_indicator(self, loading: bool) -> None:
         self._toggle_button.setProperty("loading", loading)
@@ -1345,6 +1390,7 @@ class RagbaarWindow(QWidget):
         self._toggle_button.setIcon(QIcon(self._dock_icons["pause"]))
         self._toggle_button.setAccessibleName("Pause music")
         self._toggle_button.setEnabled(True)
+        self._refresh_tray_action()
 
     @Slot(str, str, str, str)
     def _show_event(self, summary: str, identifier: str, action: str, event_class: str) -> None:
