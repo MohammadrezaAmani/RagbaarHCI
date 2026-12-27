@@ -1,7 +1,7 @@
-"""Global keyboard and mouse capture, independent of the user interface.
+"""Global input capture with coarse, non-text event records.
 
-Only physical key identifiers and event categories are emitted. KeyCode.char is
-never read, and typed text is not retained or passed to the music generator.
+KeyCode.char is never read. Key identifiers remain only in the temporary held-key
+map needed to pair releases; emitted records use opaque per-press tokens.
 """
 
 from __future__ import annotations
@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 import threading
 import time
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -28,7 +29,7 @@ EventCallback = Callable[[CapturedInput], None]
 
 
 class InputCapture:
-    """Manage pynput listeners and forward privacy-limited event summaries."""
+    """Manage pynput listeners and forward coarse, non-text event summaries."""
 
     directions = ("E", "NE", "N", "NW", "W", "SW", "S", "SE")
     minimum_mouse_distance = 18
@@ -44,7 +45,9 @@ class InputCapture:
         self._pending_mouse_direction: int | None = None
         self._pending_mouse_direction_count = 0
         self._lock = threading.Lock()
-        self._held_keys: set[str] = set()
+        self._lifecycle_lock = threading.RLock()
+        self._held_keys: dict[str, str] = {}
+        self._accepting_events = False
         self._callback: EventCallback | None = None
         self._keyboard_listener: keyboard.Listener | None = None
         self._mouse_listener: mouse.Listener | None = None
@@ -55,30 +58,35 @@ class InputCapture:
 
     def start(self, callback: EventCallback) -> None:
         """Start system-wide listeners; raise if either listener cannot start."""
+        with self._lifecycle_lock:
+            self._start_locked(callback)
+
+    def _start_locked(self, callback: EventCallback) -> None:
         if self.running:
             raise RuntimeError("A previous input listener is still active or shutting down")
 
-        self._callback = callback
+        with self._lock:
+            self._callback = callback
+            self._accepting_events = True
+            self._held_keys.clear()
         self._last_mouse_sample = 0.0
         self._last_scroll_event = 0.0
         self._last_mouse_position = None
         self._last_mouse_direction = None
         self._pending_mouse_direction = None
         self._pending_mouse_direction_count = 0
-        self._held_keys.clear()
-        keyboard_listener = keyboard.Listener(
-            on_press=self._on_key_press,
-            on_release=self._on_key_release,
-        )
-        mouse_listener = mouse.Listener(
-            on_move=self._on_mouse_move,
-            on_click=self._on_mouse_click,
-            on_scroll=self._on_mouse_scroll,
-        )
-        self._keyboard_listener = keyboard_listener
-        self._mouse_listener = mouse_listener
-
         try:
+            keyboard_listener = keyboard.Listener(
+                on_press=self._on_key_press,
+                on_release=self._on_key_release,
+            )
+            self._keyboard_listener = keyboard_listener
+            mouse_listener = mouse.Listener(
+                on_move=self._on_mouse_move,
+                on_click=self._on_mouse_click,
+                on_scroll=self._on_mouse_scroll,
+            )
+            self._mouse_listener = mouse_listener
             keyboard_listener.start()
             mouse_listener.start()
             keyboard_listener.join(0.05)
@@ -86,14 +94,18 @@ class InputCapture:
             if not keyboard_listener.is_alive() or not mouse_listener.is_alive():
                 raise RuntimeError("A Windows input listener exited during startup")
         except Exception as error:
+            cleanup_error = None
             try:
                 self.stop()
-            except RuntimeError:
-                pass
+            except Exception as stop_error:
+                cleanup_error = stop_error
+            details = f"Details: {error}"
+            if cleanup_error is not None:
+                details += f"; listener cleanup failed: {cleanup_error}"
             raise RuntimeError(
                 "Could not start global input capture. Check Windows desktop/session "
                 "permissions and that another security policy is not blocking input hooks. "
-                f"Details: {error}"
+                f"{details}"
             ) from error
 
     def check_health(self) -> None:
@@ -112,11 +124,18 @@ class InputCapture:
 
     def stop(self, timeout: float = 3.0) -> None:
         """Stop listeners and wait for them for at most ``timeout`` seconds."""
+        with self._lifecycle_lock:
+            self._stop_locked(timeout)
+
+    def _stop_locked(self, timeout: float) -> None:
         listeners = (
             ("Keyboard", self._keyboard_listener),
             ("Mouse", self._mouse_listener),
         )
-        self._callback = None
+        with self._lock:
+            self._accepting_events = False
+            self._callback = None
+            self._held_keys.clear()
         errors: list[str] = []
         for name, listener in listeners:
             if listener is not None:
@@ -132,11 +151,23 @@ class InputCapture:
                     listener.join(max(0.0, deadline - time.monotonic()))
                 except Exception as error:
                     errors.append(f"{name} listener failed: {error}")
-                if listener.is_alive():
-                    errors.append(f"{name} listener did not stop within {timeout:.1f} seconds")
+                try:
+                    if listener.is_alive():
+                        errors.append(f"{name} listener did not stop within {timeout:.1f} seconds")
+                except Exception as error:
+                    errors.append(f"{name} listener state check failed: {error}")
 
-        if any(listener is not None and listener.is_alive() for _, listener in listeners):
-            raise RuntimeError("; ".join(errors))
+        still_active = False
+        for name, listener in listeners:
+            if listener is None:
+                continue
+            try:
+                still_active = listener.is_alive() or still_active
+            except Exception as error:
+                errors.append(f"{name} listener state check failed: {error}")
+                still_active = True
+        if still_active:
+            raise RuntimeError("; ".join(errors) or "Listener state could not be verified")
 
         self._keyboard_listener = None
         self._mouse_listener = None
@@ -160,64 +191,46 @@ class InputCapture:
             return f"VK_{virtual_key:02X}"
         return "UNKNOWN_KEY"
 
-    @staticmethod
-    def _key_class(identifier: str) -> str:
-        if identifier.startswith("VK_"):
-            try:
-                virtual_key = int(identifier[3:], 16)
-            except ValueError:
-                return "typing_other"
-            if 0x41 <= virtual_key <= 0x5A:
-                return "typing_letter"
-            if 0x30 <= virtual_key <= 0x39 or 0x60 <= virtual_key <= 0x69:
-                return "typing_digit"
-            return {
-                0x08: "typing_delete",
-                0x09: "typing_indent",
-                0x0D: "typing_newline",
-                0x20: "typing_space",
-            }.get(virtual_key, "typing_other")
-
-        return {
-            "backspace": "typing_delete",
-            "tab": "typing_indent",
-            "enter": "typing_newline",
-            "space": "typing_space",
-        }.get(identifier.lower(), "typing_other")
 
     def _emit(self, event: CapturedInput) -> None:
-        callback = self._callback
+        with self._lock:
+            callback = self._callback if self._accepting_events else None
         if callback is not None:
             callback(event)
 
     def _on_key_press(self, key: keyboard.Key | keyboard.KeyCode | None) -> None:
-        identifier = self._key_identifier(key)
         with self._lock:
-            if identifier in self._held_keys:
+            if not self._accepting_events:
                 return
-            self._held_keys.add(identifier)
+            key_identifier = self._key_identifier(key)
+            if key_identifier in self._held_keys:
+                return
+            event_identifier = uuid.uuid4().hex
+            self._held_keys[key_identifier] = event_identifier
 
         self._emit(CapturedInput(
-            summary=f"Key {identifier} · press",
+            summary="Keyboard activity",
             source="keyboard",
             action="onset",
-            identifier=identifier,
-            event_class=self._key_class(identifier),
+            identifier=event_identifier,
+            event_class="keyboard_activity",
         ))
 
     def _on_key_release(self, key: keyboard.Key | keyboard.KeyCode | None) -> None:
-        identifier = self._key_identifier(key)
         with self._lock:
-            if identifier not in self._held_keys:
+            if not self._accepting_events:
                 return
-            self._held_keys.remove(identifier)
+            key_identifier = self._key_identifier(key)
+            event_identifier = self._held_keys.pop(key_identifier, None)
+            if event_identifier is None:
+                return
 
         self._emit(CapturedInput(
-            summary=f"Key {identifier} · release",
+            summary="Keyboard activity",
             source="keyboard",
             action="release",
-            identifier=identifier,
-            event_class=self._key_class(identifier),
+            identifier=event_identifier,
+            event_class="keyboard_activity",
         ))
 
     @staticmethod
@@ -229,6 +242,8 @@ class InputCapture:
         now = time.monotonic()
         event: CapturedInput | None = None
         with self._lock:
+            if not self._accepting_events:
+                return
             if now - self._last_mouse_sample < self._mouse_interval:
                 return
             if (
@@ -293,6 +308,8 @@ class InputCapture:
         del x, y, dx
         now = time.monotonic()
         with self._lock:
+            if not self._accepting_events:
+                return
             if now - self._last_scroll_event < self._mouse_interval:
                 return
             self._last_scroll_event = now
@@ -313,6 +330,9 @@ class InputCapture:
         button: mouse.Button,
         pressed: bool,
     ) -> None:
+        with self._lock:
+            if not self._accepting_events:
+                return
         button_name = {
             mouse.Button.left: "Left",
             mouse.Button.right: "Right",

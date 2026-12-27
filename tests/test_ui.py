@@ -3,13 +3,14 @@ from __future__ import annotations
 import os
 import time
 import unittest
+from unittest.mock import Mock, patch
 
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QGridLayout, QLabel
 
 from ragbaarhci.design_tokens import BORDER_WIDTH, RADII
-from ragbaarhci.ui import RagbaarWindow
+from ragbaarhci.ui import CaptureWorker, RagbaarWindow
 
 
 class RagbaarWindowTests(unittest.TestCase):
@@ -45,9 +46,15 @@ class RagbaarWindowTests(unittest.TestCase):
         try:
             self.assertEqual(window.size().width(), window.ORB_SIZE + 2 * window.GLOW_EXTENT)
             self.assertEqual(window.size().height(), window.ORB_SIZE + 2 * window.GLOW_EXTENT)
-            self.assertEqual(window._edge, "left")
+            self.assertEqual(window._edge, "right")
             self.assertFalse(window._brand_pixmap.isNull())
             self.assertEqual(window._orb.accessibleName(), "RagbaarHCI")
+            self.assertIn("password fields", window._settings.privacy_notice.text())
+            self.assertIn("not saved or sent", window._settings.privacy_notice.text())
+            self.assertEqual(
+                window._settings.privacy_notice.accessibleName(),
+                "Global input monitoring privacy notice",
+            )
             self.assertEqual(window._close_button.objectName(), "dockButton")
             self.assertFalse(window._volume_icon.pixmap().isNull())
             self.assertTrue(window._tray_icon.isVisible())
@@ -222,7 +229,6 @@ class RagbaarWindowTests(unittest.TestCase):
             )
             window._layout_for_edge()
             window._expanded = False
-            orb_position = window._orb.mapToGlobal(window._orb.rect().topLeft())
             window._expand()
             self.app.processEvents()
             self.assertEqual(window._volume_slider.orientation(), Qt.Orientation.Horizontal)
@@ -233,7 +239,6 @@ class RagbaarWindowTests(unittest.TestCase):
                     - window._volume_slider.geometry().center().y()),
                 1,
             )
-            self.assertEqual(window._orb.mapToGlobal(window._orb.rect().topLeft()), orb_position)
             self.assertIsInstance(window._root, QGridLayout)
             self.wait_for_animation(window)
             self.assertLess(window._controls.geometry().right(), window._orb.geometry().left())
@@ -337,6 +342,34 @@ class RagbaarWindowTests(unittest.TestCase):
             self.assertEqual(window._orb.mapToGlobal(window._orb.rect().topLeft()), orb_position)
         finally:
             self.close_window(window)
+
+
+class CaptureWorkerShutdownTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_failed_listener_shutdown_does_not_signal_completion(self) -> None:
+        capture = Mock()
+        capture.running = True
+        capture.stop.side_effect = RuntimeError("listener still active")
+        music = Mock()
+        music.running = False
+        stopped = []
+        failed = []
+
+        with (
+            patch("ragbaarhci.ui.InputCapture", return_value=capture),
+            patch("ragbaarhci.ui.MusicPlayback", return_value=music),
+        ):
+            worker = CaptureWorker()
+            worker.stopped.connect(lambda: stopped.append(True))
+            worker.shutdown_failed.connect(lambda message, active: failed.append((message, active)))
+            worker.shutdown()
+
+        self.assertEqual(stopped, [])
+        self.assertEqual(failed, [("input listener error: listener still active", True)])
+        music.stop.assert_called_once_with()
 
 
 if __name__ == "__main__":

@@ -31,6 +31,7 @@ class CaptureWorker(QObject):
 
     event_received = Signal(str, str, str, str)
     status_changed = Signal(str, bool)
+    shutdown_failed = Signal(str, bool)
     stopped = Signal()
 
     def __init__(self) -> None:
@@ -86,8 +87,8 @@ class CaptureWorker(QObject):
         except Exception as error:
             errors.append(f"music worker error: {error}")
 
-        active = self._capture.running
-        if active:
+        active = self._capture.running or self._music.running
+        if self._capture.running:
             self._health_timer.start()
         message = "; ".join(errors) if errors else "Listening paused"
         self.status_changed.emit(message, active)
@@ -104,8 +105,14 @@ class CaptureWorker(QObject):
             self._music.stop()
         except Exception as error:
             errors.append(f"music worker error: {error}")
-        if errors:
-            self.status_changed.emit(f"Shutdown: {'; '.join(errors)}", False)
+        active = self._capture.running or self._music.running
+        if errors or active:
+            if self._capture.running:
+                self._health_timer.start()
+            message = "; ".join(errors) if errors else "Shutdown incomplete: a worker is still active"
+            self.status_changed.emit(f"Shutdown: {message}", active)
+            self.shutdown_failed.emit(message, active)
+            return
         self.stopped.emit()
 
     def _on_captured_event(self, captured: CapturedInput) -> None:
@@ -452,6 +459,19 @@ class _SettingsWindow(QDialog):
         header.addWidget(dismiss)
         layout.addLayout(header)
 
+        self.privacy_notice = QLabel(
+            "When started, RagbaarHCI monitors input system-wide, including other apps "
+            "and password fields. Key IDs are held only until release matching; emitted "
+            "events use opaque tokens and coarse activity classes, never typed text. "
+            "Pointer coordinates are used briefly to derive movement direction; only "
+            "direction, click, and scroll categories are emitted. Events stay in memory, "
+            "are not saved or sent over a network, and Stop or Exit ends monitoring."
+        )
+        self.privacy_notice.setObjectName("privacy")
+        self.privacy_notice.setWordWrap(True)
+        self.privacy_notice.setAccessibleName("Global input monitoring privacy notice")
+        layout.addWidget(self.privacy_notice)
+
         self.tempo_slider = QSlider(Qt.Orientation.Horizontal)
         self.tempo_slider.setRange(MusicPlayback.minimum_tempo_bpm,
                                   MusicPlayback.maximum_tempo_bpm)
@@ -499,14 +519,14 @@ class _SettingsWindow(QDialog):
         layout.addLayout(assignment_section)
         self._render_assignment_cards()
 
-        status_heading = QLabel("ENGINE STATUS")
-        status_heading.setObjectName("eyebrow")
+        self.status_heading = QLabel("ENGINE STATUS")
+        self.status_heading.setObjectName("eyebrow")
         self.status_text = QLabel("Paused")
         self.status_text.setObjectName("statusText")
         self.status_text.setWordWrap(True)
-        layout.addWidget(status_heading)
+        layout.addWidget(self.status_heading)
         layout.addWidget(self.status_text)
-        status_heading.hide()
+        self.status_heading.hide()
         self.status_text.hide()
 
         trigger_heading = QLabel("ACTIVE TRIGGERS")
@@ -637,6 +657,7 @@ class RagbaarWindow(QWidget):
         self._startup_ready = False
         self._startup_started_at = 0.0
         self._shutdown_requested = False
+        self._shutdown_retry_required = False
         self._allow_close = False
         self._edge = "right"
         self._drag_offset: QPoint | None = None
@@ -714,6 +735,7 @@ class RagbaarWindow(QWidget):
         self._trigger_timer.timeout.connect(self._expire_triggers)
         self._trigger_timer.start()
         self._worker.status_changed.connect(self._set_status)
+        self._worker.shutdown_failed.connect(self._shutdown_failed)
         self._worker.stopped.connect(self._thread.quit, Qt.ConnectionType.DirectConnection)
         self._thread.finished.connect(self._worker.deleteLater)
         self._thread.finished.connect(self._finish_close)
@@ -809,6 +831,7 @@ class RagbaarWindow(QWidget):
             self._dock_icons["play"], "play/pause",
         )
         self._toggle_button.setAccessibleName("Start music")
+        self._toggle_button.setToolTip("play/pause")
         self._toggle_button.setProperty("loading", False)
         self._toggle_button.clicked.connect(self._toggle_listening)
         self._settings_button = self._make_icon_button(
@@ -1235,6 +1258,8 @@ class RagbaarWindow(QWidget):
 
     @Slot()
     def _toggle_listening(self) -> None:
+        if self._shutdown_retry_required:
+            return
         if self._listening_requested:
             self._listening_requested = False
             self._startup_pending = False
@@ -1428,6 +1453,19 @@ class RagbaarWindow(QWidget):
     def _render_active_triggers(self) -> None:
         labels = list(dict.fromkeys(self._active_triggers.values()))
         self._settings.trigger_text.setText(" · ".join(labels) if labels else "No active triggers")
+
+    @Slot(str, bool)
+    def _shutdown_failed(self, message: str, active: bool) -> None:
+        self._shutdown_requested = False
+        self._shutdown_retry_required = True
+        self.setEnabled(True)
+        self._toggle_button.setEnabled(False)
+        self._settings.status_heading.show()
+        self._settings.status_text.setText(f"Shutdown incomplete: {message}")
+        self._settings.status_text.show()
+        self._settings.show()
+        if active:
+            self._settings.status_text.setToolTip("Monitoring or audio worker still active; close again to retry shutdown.")
 
     @Slot()
     def _finish_close(self) -> None:

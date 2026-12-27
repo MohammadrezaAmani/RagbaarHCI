@@ -273,6 +273,9 @@ TSFDEF float tsf_channel_get_tuning(tsf* f, int channel);
 
 // Grace release time for quick voice off (avoid clicking noise)
 #define TSF_FASTRELEASETIME 0.01f
+#define TSF_MAX_SF2_SIZE (128u * 1024u * 1024u)
+#define TSF_MAX_SAMPLE_COUNT (32u * 1024u * 1024u)
+#define TSF_MAX_HYDRA_RECORDS 65536u
 
 #if !defined(TSF_MALLOC) || !defined(TSF_FREE) || !defined(TSF_REALLOC)
 #  include <stdlib.h>
@@ -331,6 +334,7 @@ struct tsf
 {
 	struct tsf_preset* presets;
 	float* fontSamples;
+	unsigned int fontSampleCount;
 	struct tsf_voice* voices;
 	struct tsf_channels* channels;
 
@@ -347,7 +351,17 @@ struct tsf
 
 #ifndef TSF_NO_STDIO
 static int tsf_stream_stdio_read(FILE* f, void* ptr, unsigned int size) { return (int)fread(ptr, 1, size, f); }
-static int tsf_stream_stdio_skip(FILE* f, unsigned int count) { return !fseek(f, count, SEEK_CUR); }
+static int tsf_stream_stdio_skip(FILE* f, unsigned int count)
+{
+	unsigned char buffer[4096];
+	while (count)
+	{
+		unsigned int part = (count < sizeof(buffer) ? count : (unsigned int)sizeof(buffer));
+		if (fread(buffer, 1, part, f) != part) return 0;
+		count -= part;
+	}
+	return 1;
+}
 TSFDEF tsf* tsf_load_filename(const char* filename)
 {
 	tsf* res;
@@ -362,6 +376,19 @@ TSFDEF tsf* tsf_load_filename(const char* filename)
 		//if (e) *e = TSF_FILENOTFOUND;
 		return TSF_NULL;
 	}
+	if (fseek(f, 0, SEEK_END) != 0)
+	{
+		fclose(f);
+		return TSF_NULL;
+	}
+	{
+		long fileSize = ftell(f);
+		if (fileSize < 0 || (unsigned long)fileSize > (unsigned long)TSF_MAX_SF2_SIZE + 8ul || fseek(f, 0, SEEK_SET) != 0)
+		{
+			fclose(f);
+			return TSF_NULL;
+		}
+	}
 	stream.data = f;
 	res = tsf_load(&stream);
 	fclose(f);
@@ -370,14 +397,26 @@ TSFDEF tsf* tsf_load_filename(const char* filename)
 #endif
 
 struct tsf_stream_memory { const char* buffer; unsigned int total, pos; };
-static int tsf_stream_memory_read(struct tsf_stream_memory* m, void* ptr, unsigned int size) { if (size > m->total - m->pos) size = m->total - m->pos; TSF_MEMCPY(ptr, m->buffer+m->pos, size); m->pos += size; return size; }
-static int tsf_stream_memory_skip(struct tsf_stream_memory* m, unsigned int count) { if (m->pos + count > m->total) return 0; m->pos += count; return 1; }
+static int tsf_stream_memory_read(struct tsf_stream_memory* m, void* ptr, unsigned int size)
+{
+	if (!m || !ptr || m->pos > m->total || size > m->total - m->pos) return 0;
+	TSF_MEMCPY(ptr, m->buffer + m->pos, size);
+	m->pos += size;
+	return (int)size;
+}
+static int tsf_stream_memory_skip(struct tsf_stream_memory* m, unsigned int count)
+{
+	if (!m || m->pos > m->total || count > m->total - m->pos) return 0;
+	m->pos += count;
+	return 1;
+}
 TSFDEF tsf* tsf_load_memory(const void* buffer, int size)
 {
 	struct tsf_stream stream = { TSF_NULL, (int(*)(void*,void*,unsigned int))&tsf_stream_memory_read, (int(*)(void*,unsigned int))&tsf_stream_memory_skip };
 	struct tsf_stream_memory f = { 0, 0, 0 };
+	if (!buffer || size <= 0 || (unsigned int)size > TSF_MAX_SF2_SIZE) return TSF_NULL;
 	f.buffer = (const char*)buffer;
-	f.total = size;
+	f.total = (unsigned int)size;
 	stream.data = &f;
 	return tsf_load(&stream);
 }
@@ -405,19 +444,72 @@ struct tsf_hydra_imod { tsf_u16 modSrcOper, modDestOper; tsf_s16 modAmount; tsf_
 struct tsf_hydra_igen { tsf_u16 genOper; union tsf_hydra_genamount genAmount; };
 struct tsf_hydra_shdr { tsf_char20 sampleName; tsf_u32 start, end, startLoop, endLoop, sampleRate; tsf_u8 originalPitch; tsf_s8 pitchCorrection; tsf_u16 sampleLink, sampleType; };
 
-#define TSFR(FIELD) stream->read(stream->data, &i->FIELD, sizeof(i->FIELD));
-static void tsf_hydra_read_phdr(struct tsf_hydra_phdr* i, struct tsf_stream* stream) { TSFR(presetName) TSFR(preset) TSFR(bank) TSFR(presetBagNdx) TSFR(library) TSFR(genre) TSFR(morphology) }
-static void tsf_hydra_read_pbag(struct tsf_hydra_pbag* i, struct tsf_stream* stream) { TSFR(genNdx) TSFR(modNdx) }
-static void tsf_hydra_read_pmod(struct tsf_hydra_pmod* i, struct tsf_stream* stream) { TSFR(modSrcOper) TSFR(modDestOper) TSFR(modAmount) TSFR(modAmtSrcOper) TSFR(modTransOper) }
-static void tsf_hydra_read_pgen(struct tsf_hydra_pgen* i, struct tsf_stream* stream) { TSFR(genOper) TSFR(genAmount) }
-static void tsf_hydra_read_inst(struct tsf_hydra_inst* i, struct tsf_stream* stream) { TSFR(instName) TSFR(instBagNdx) }
-static void tsf_hydra_read_ibag(struct tsf_hydra_ibag* i, struct tsf_stream* stream) { TSFR(instGenNdx) TSFR(instModNdx) }
-static void tsf_hydra_read_imod(struct tsf_hydra_imod* i, struct tsf_stream* stream) { TSFR(modSrcOper) TSFR(modDestOper) TSFR(modAmount) TSFR(modAmtSrcOper) TSFR(modTransOper) }
-static void tsf_hydra_read_igen(struct tsf_hydra_igen* i, struct tsf_stream* stream) { TSFR(genOper) TSFR(genAmount) }
-static void tsf_hydra_read_shdr(struct tsf_hydra_shdr* i, struct tsf_stream* stream) { TSFR(sampleName) TSFR(start) TSFR(end) TSFR(startLoop) TSFR(endLoop) TSFR(sampleRate) TSFR(originalPitch) TSFR(pitchCorrection) TSFR(sampleLink) TSFR(sampleType) }
+#define TSFR(FIELD) if (stream->read(stream->data, &i->FIELD, sizeof(i->FIELD)) != sizeof(i->FIELD)) return 0;
+static int tsf_hydra_read_phdr(struct tsf_hydra_phdr* i, struct tsf_stream* stream) { TSFR(presetName) TSFR(preset) TSFR(bank) TSFR(presetBagNdx) TSFR(library) TSFR(genre) TSFR(morphology) return 1; }
+static int tsf_hydra_read_pbag(struct tsf_hydra_pbag* i, struct tsf_stream* stream) { TSFR(genNdx) TSFR(modNdx) return 1; }
+static int tsf_hydra_read_pmod(struct tsf_hydra_pmod* i, struct tsf_stream* stream) { TSFR(modSrcOper) TSFR(modDestOper) TSFR(modAmount) TSFR(modAmtSrcOper) TSFR(modTransOper) return 1; }
+static int tsf_hydra_read_pgen(struct tsf_hydra_pgen* i, struct tsf_stream* stream) { TSFR(genOper) TSFR(genAmount) return 1; }
+static int tsf_hydra_read_inst(struct tsf_hydra_inst* i, struct tsf_stream* stream) { TSFR(instName) TSFR(instBagNdx) return 1; }
+static int tsf_hydra_read_ibag(struct tsf_hydra_ibag* i, struct tsf_stream* stream) { TSFR(instGenNdx) TSFR(instModNdx) return 1; }
+static int tsf_hydra_read_imod(struct tsf_hydra_imod* i, struct tsf_stream* stream) { TSFR(modSrcOper) TSFR(modDestOper) TSFR(modAmount) TSFR(modAmtSrcOper) TSFR(modTransOper) return 1; }
+static int tsf_hydra_read_igen(struct tsf_hydra_igen* i, struct tsf_stream* stream) { TSFR(genOper) TSFR(genAmount) return 1; }
+static int tsf_hydra_read_shdr(struct tsf_hydra_shdr* i, struct tsf_stream* stream) { TSFR(sampleName) TSFR(start) TSFR(end) TSFR(startLoop) TSFR(endLoop) TSFR(sampleRate) TSFR(originalPitch) TSFR(pitchCorrection) TSFR(sampleLink) TSFR(sampleType) return 1; }
 #undef TSFR
 
-struct tsf_riffchunk { tsf_fourcc id; tsf_u32 size; };
+static int tsf_hydra_validate(const struct tsf_hydra* hydra, unsigned int sampleCount)
+{
+	int i;
+#define TSF_HYDRA_REJECT() 0
+	if (!hydra->phdrs || !hydra->pbags || !hydra->pmods || !hydra->pgens || !hydra->insts ||
+		!hydra->ibags || !hydra->imods || !hydra->igens || !hydra->shdrs) return TSF_HYDRA_REJECT();
+	if (hydra->phdrNum < 2 || hydra->pbagNum < 1 || hydra->pmodNum < 1 || hydra->pgenNum < 1 ||
+		hydra->instNum < 2 || hydra->ibagNum < 1 || hydra->imodNum < 1 || hydra->igenNum < 1 || hydra->shdrNum < 2) return TSF_HYDRA_REJECT();
+	if (hydra->phdrNum > 4097 || hydra->instNum > 4097 || (unsigned int)hydra->phdrNum > TSF_MAX_HYDRA_RECORDS || (unsigned int)hydra->pbagNum > TSF_MAX_HYDRA_RECORDS ||
+		(unsigned int)hydra->pmodNum > TSF_MAX_HYDRA_RECORDS || (unsigned int)hydra->pgenNum > TSF_MAX_HYDRA_RECORDS ||
+		(unsigned int)hydra->instNum > TSF_MAX_HYDRA_RECORDS || (unsigned int)hydra->ibagNum > TSF_MAX_HYDRA_RECORDS ||
+		(unsigned int)hydra->imodNum > TSF_MAX_HYDRA_RECORDS || (unsigned int)hydra->igenNum > TSF_MAX_HYDRA_RECORDS ||
+		(unsigned int)hydra->shdrNum > TSF_MAX_HYDRA_RECORDS || sampleCount > TSF_MAX_SAMPLE_COUNT) return TSF_HYDRA_REJECT();
+
+	for (i = 0; i < hydra->phdrNum; ++i)
+	{
+		if (hydra->phdrs[i].presetBagNdx >= hydra->pbagNum ||
+			(i && hydra->phdrs[i].presetBagNdx < hydra->phdrs[i - 1].presetBagNdx)) return TSF_HYDRA_REJECT();
+	}
+	if (hydra->phdrs[hydra->phdrNum - 1].presetBagNdx != hydra->pbagNum - 1) return TSF_HYDRA_REJECT();
+	for (i = 0; i < hydra->pbagNum; ++i)
+	{
+		if (hydra->pbags[i].genNdx >= hydra->pgenNum || hydra->pbags[i].modNdx >= hydra->pmodNum ||
+			(i && (hydra->pbags[i].genNdx < hydra->pbags[i - 1].genNdx || hydra->pbags[i].modNdx < hydra->pbags[i - 1].modNdx))) return TSF_HYDRA_REJECT();
+	}
+	if (hydra->pbags[hydra->pbagNum - 1].genNdx != hydra->pgenNum - 1 || hydra->pbags[hydra->pbagNum - 1].modNdx != hydra->pmodNum - 1) return TSF_HYDRA_REJECT();
+	for (i = 0; i < hydra->instNum; ++i)
+	{
+		if (hydra->insts[i].instBagNdx >= hydra->ibagNum ||
+			(i && hydra->insts[i].instBagNdx < hydra->insts[i - 1].instBagNdx)) return TSF_HYDRA_REJECT();
+	}
+	if (hydra->insts[hydra->instNum - 1].instBagNdx != hydra->ibagNum - 1) return TSF_HYDRA_REJECT();
+	for (i = 0; i < hydra->ibagNum; ++i)
+	{
+		if (hydra->ibags[i].instGenNdx >= hydra->igenNum || hydra->ibags[i].instModNdx >= hydra->imodNum ||
+			(i && (hydra->ibags[i].instGenNdx < hydra->ibags[i - 1].instGenNdx || hydra->ibags[i].instModNdx < hydra->ibags[i - 1].instModNdx))) return TSF_HYDRA_REJECT();
+	}
+	if (hydra->ibags[hydra->ibagNum - 1].instGenNdx != hydra->igenNum - 1 || hydra->ibags[hydra->ibagNum - 1].instModNdx != hydra->imodNum - 1) return TSF_HYDRA_REJECT();
+	for (i = 0; i < hydra->pgenNum; ++i)
+		if (hydra->pgens[i].genOper == 41 && hydra->pgens[i].genAmount.wordAmount >= hydra->instNum - 1) return TSF_HYDRA_REJECT();
+	for (i = 0; i < hydra->igenNum; ++i)
+		if (hydra->igens[i].genOper == 53 && hydra->igens[i].genAmount.wordAmount >= hydra->shdrNum - 1) return TSF_HYDRA_REJECT();
+	for (i = 0; i < hydra->shdrNum - 1; ++i)
+	{
+		const struct tsf_hydra_shdr* sample = &hydra->shdrs[i];
+		if (sample->start >= sample->end || sample->end > sampleCount || sample->sampleRate == 0 ||
+			sample->startLoop < sample->start || sample->endLoop > sample->end || sample->startLoop > sample->endLoop ||
+			(sample->originalPitch > 127 && sample->originalPitch != 255) || sample->sampleLink >= hydra->shdrNum - 1) return TSF_HYDRA_REJECT();
+	}
+	return 1;
+#undef TSF_HYDRA_REJECT
+}
+
+struct tsf_riffchunk { tsf_fourcc id; tsf_u32 size; unsigned char padding; };
 struct tsf_envelope { float delay, attack, hold, decay, sustain, release, keynumToHold, keynumToDecay; };
 struct tsf_voice_envelope { unsigned char segment, segmentIsExponential : 1, isAmpEnv : 1; short midiVelocity; float level, slope; int samplesUntilNextSegment; struct tsf_envelope parameters; };
 struct tsf_voice_lowpass { double QInv, a0, a1, b1, b2, z1, z2; TSF_BOOL active; };
@@ -483,17 +575,27 @@ static float tsf_gainToDecibels(float gain) { return (gain <= .00001f ? -100.f :
 static TSF_BOOL tsf_riffchunk_read(struct tsf_riffchunk* parent, struct tsf_riffchunk* chunk, struct tsf_stream* stream)
 {
 	TSF_BOOL IsRiff, IsList;
-	if (parent && sizeof(tsf_fourcc) + sizeof(tsf_u32) > parent->size) return TSF_FALSE;
-	if (!stream->read(stream->data, &chunk->id, sizeof(tsf_fourcc)) || *chunk->id <= ' ' || *chunk->id >= 'z') return TSF_FALSE;
-	if (!stream->read(stream->data, &chunk->size, sizeof(tsf_u32))) return TSF_FALSE;
-	if (parent && sizeof(tsf_fourcc) + sizeof(tsf_u32) + chunk->size > parent->size) return TSF_FALSE;
-	if (parent) parent->size -= sizeof(tsf_fourcc) + sizeof(tsf_u32) + chunk->size;
+	if (parent && parent->size < sizeof(tsf_fourcc) + sizeof(tsf_u32)) return TSF_FALSE;
+	if (stream->read(stream->data, &chunk->id, sizeof(tsf_fourcc)) != sizeof(tsf_fourcc) || *chunk->id <= ' ' || *chunk->id >= 'z') return TSF_FALSE;
+	if (stream->read(stream->data, &chunk->size, sizeof(tsf_u32)) != sizeof(tsf_u32)) return TSF_FALSE;
+	chunk->padding = (unsigned char)(chunk->size & 1u);
+	if (parent)
+	{
+		if (chunk->size > parent->size - sizeof(tsf_fourcc) - sizeof(tsf_u32) ||
+			chunk->padding > parent->size - sizeof(tsf_fourcc) - sizeof(tsf_u32) - chunk->size) return TSF_FALSE;
+		parent->size -= sizeof(tsf_fourcc) + sizeof(tsf_u32) + chunk->size + chunk->padding;
+	}
 	IsRiff = TSF_FourCCEquals(chunk->id, "RIFF"), IsList = TSF_FourCCEquals(chunk->id, "LIST");
-	if (IsRiff && parent) return TSF_FALSE; //not allowed
-	if (!IsRiff && !IsList) return TSF_TRUE; //custom type without sub type
-	if (!stream->read(stream->data, &chunk->id, sizeof(tsf_fourcc)) || *chunk->id <= ' ' || *chunk->id >= 'z') return TSF_FALSE;
+	if (IsRiff && parent) return TSF_FALSE;
+	if (!IsRiff && !IsList) return TSF_TRUE;
+	if (chunk->size < sizeof(tsf_fourcc) || stream->read(stream->data, &chunk->id, sizeof(tsf_fourcc)) != sizeof(tsf_fourcc) || *chunk->id <= ' ' || *chunk->id >= 'z') return TSF_FALSE;
 	chunk->size -= sizeof(tsf_fourcc);
 	return TSF_TRUE;
+}
+
+static int tsf_riffchunk_finish(struct tsf_riffchunk* chunk, struct tsf_stream* stream)
+{
+	return !chunk->padding || stream->skip(stream->data, chunk->padding);
 }
 
 static void tsf_region_clear(struct tsf_region* i, TSF_BOOL for_relative)
@@ -517,7 +619,7 @@ static void tsf_region_clear(struct tsf_region* i, TSF_BOOL for_relative)
 	i->delayVibLFO = -12000.0f;
 }
 
-static void tsf_region_operator(struct tsf_region* region, tsf_u16 genOper, union tsf_hydra_genamount* amount, struct tsf_region* merge_region)
+static int tsf_region_operator(struct tsf_region* region, tsf_u16 genOper, union tsf_hydra_genamount* amount, struct tsf_region* merge_region)
 {
 	enum
 	{
@@ -617,20 +719,21 @@ static void tsf_region_operator(struct tsf_region* region, tsf_u16 genOper, unio
 	if (amount)
 	{
 		int offset;
-		if (genOper >= _GEN_MAX) return;
+		if (genOper >= _GEN_MAX) return 1;
 		offset = genMetas[genOper].offset;
 		switch (genMetas[genOper].mode & _GEN_TYPE_MASK)
 		{
-			case GEN_FLOAT:      ((       float*)region)[offset]  = amount->shortAmount;     return;
-			case GEN_INT:        ((         int*)region)[offset]  = amount->shortAmount;     return;
-			case GEN_UINT_ADD:   ((unsigned int*)region)[offset] += amount->shortAmount;     return;
-			case GEN_UINT_ADD15: ((unsigned int*)region)[offset] += amount->shortAmount<<15; return;
-			case GEN_KEYRANGE:   region->lokey = amount->range.lo; region->hikey = amount->range.hi; return;
-			case GEN_VELRANGE:   region->lovel = amount->range.lo; region->hivel = amount->range.hi; return;
-			case GEN_LOOPMODE:   region->loop_mode       = ((amount->wordAmount&3) == 3 ? TSF_LOOPMODE_SUSTAIN : ((amount->wordAmount&3) == 1 ? TSF_LOOPMODE_CONTINUOUS : TSF_LOOPMODE_NONE)); return;
-			case GEN_GROUP:      region->group           = amount->wordAmount;  return;
-			case GEN_KEYCENTER:  region->pitch_keycenter = amount->shortAmount; return;
+			case GEN_FLOAT:      ((       float*)region)[offset]  = amount->shortAmount;     return 1;
+			case GEN_INT:        ((         int*)region)[offset]  = amount->shortAmount;     return 1;
+			case GEN_UINT_ADD:   ((unsigned int*)region)[offset] += amount->shortAmount;     return 1;
+			case GEN_UINT_ADD15: ((unsigned int*)region)[offset] += (unsigned int)((long long)amount->shortAmount * 32768LL); return 1;
+			case GEN_KEYRANGE:   region->lokey = amount->range.lo; region->hikey = amount->range.hi; return 1;
+			case GEN_VELRANGE:   region->lovel = amount->range.lo; region->hivel = amount->range.hi; return 1;
+			case GEN_LOOPMODE:   region->loop_mode       = ((amount->wordAmount&3) == 3 ? TSF_LOOPMODE_SUSTAIN : ((amount->wordAmount&3) == 1 ? TSF_LOOPMODE_CONTINUOUS : TSF_LOOPMODE_NONE)); return 1;
+			case GEN_GROUP:      region->group           = amount->wordAmount;  return 1;
+			case GEN_KEYCENTER:  region->pitch_keycenter = amount->shortAmount; return 1;
 		}
+		return 1;
 	}
 	else //merge regions and clamp values
 	{
@@ -662,7 +765,9 @@ static void tsf_region_operator(struct tsf_region* region, tsf_u16 genOper, unio
 				case GEN_INT:
 				{
 					int *val = &((int*)region)[offset], vmin, vmax;
-					*val += ((int*)merge_region)[offset];
+					long long sum = (long long)*val + ((int*)merge_region)[offset];
+					if (sum < (-2147483647LL - 1) || sum > 2147483647LL) return 0;
+					*val = (int)sum;
 					switch (genMetas[genOper].mode & _GEN_LIMIT_MASK)
 					{
 						case GEN_INT_LIMIT12K:     vmin = -12000; vmax = 12000; break;
@@ -678,11 +783,15 @@ static void tsf_region_operator(struct tsf_region* region, tsf_u16 genOper, unio
 				}
 				case GEN_UINT_ADD:
 				{
-					((unsigned int*)region)[offset] += ((unsigned int*)merge_region)[offset];
+					unsigned int* val = &((unsigned int*)region)[offset];
+					unsigned int add = ((unsigned int*)merge_region)[offset];
+					if (add > 0xFFFFFFFFu - *val) return 0;
+					*val += add;
 					continue;
 				}
 			}
 		}
+		return 1;
 	}
 }
 
@@ -710,6 +819,8 @@ static int tsf_load_presets(tsf* res, struct tsf_hydra *hydra, unsigned int font
 	enum { GenInstrument = 41, GenKeyRange = 43, GenVelRange = 44, GenSampleID = 53 };
 	// Read each preset.
 	struct tsf_hydra_phdr *pphdr, *pphdrMax;
+	unsigned int parserWork = 0;
+	size_t totalRegions = 0;
 	res->presetNum = hydra->phdrNum - 1;
 	res->presets = (struct tsf_preset*)TSF_MALLOC(res->presetNum * sizeof(struct tsf_preset));
 	if (!res->presets) return 0;
@@ -741,9 +852,11 @@ static int tsf_load_presets(tsf* res, struct tsf_hydra *hydra, unsigned int font
 		for (ppbag = hydra->pbags + pphdr->presetBagNdx, ppbagEnd = hydra->pbags + pphdr[1].presetBagNdx; ppbag != ppbagEnd; ppbag++)
 		{
 			unsigned char plokey = 0, phikey = 127, plovel = 0, phivel = 127;
+			if (++parserWork > 4000000u) return 0;
 			struct tsf_hydra_pgen *ppgen, *ppgenEnd; struct tsf_hydra_inst *pinst; struct tsf_hydra_ibag *pibag, *pibagEnd; struct tsf_hydra_igen *pigen, *pigenEnd;
 			for (ppgen = hydra->pgens + ppbag->genNdx, ppgenEnd = hydra->pgens + ppbag[1].genNdx; ppgen != ppgenEnd; ppgen++)
 			{
+				if (++parserWork > 4000000u) return 0;
 				if (ppgen->genOper == GenKeyRange) { plokey = ppgen->genAmount.range.lo; phikey = ppgen->genAmount.range.hi; continue; }
 				if (ppgen->genOper == GenVelRange) { plovel = ppgen->genAmount.range.lo; phivel = ppgen->genAmount.range.hi; continue; }
 				if (ppgen->genOper != GenInstrument) continue;
@@ -752,23 +865,28 @@ static int tsf_load_presets(tsf* res, struct tsf_hydra *hydra, unsigned int font
 				for (pibag = hydra->ibags + pinst->instBagNdx, pibagEnd = hydra->ibags + pinst[1].instBagNdx; pibag != pibagEnd; pibag++)
 				{
 					unsigned char ilokey = 0, ihikey = 127, ilovel = 0, ihivel = 127;
+					if (++parserWork > 4000000u) return 0;
 					for (pigen = hydra->igens + pibag->instGenNdx, pigenEnd = hydra->igens + pibag[1].instGenNdx; pigen != pigenEnd; pigen++)
 					{
+						if (++parserWork > 4000000u) return 0;
 						if (pigen->genOper == GenKeyRange) { ilokey = pigen->genAmount.range.lo; ihikey = pigen->genAmount.range.hi; continue; }
 						if (pigen->genOper == GenVelRange) { ilovel = pigen->genAmount.range.lo; ihivel = pigen->genAmount.range.hi; continue; }
-						if (pigen->genOper == GenSampleID && ihikey >= plokey && ilokey <= phikey && ihivel >= plovel && ilovel <= phivel) preset->regionNum++;
+						if (pigen->genOper == GenSampleID && ihikey >= plokey && ilokey <= phikey && ihivel >= plovel && ilovel <= phivel)
+						{
+							if (totalRegions >= 250000u) return 0;
+							++preset->regionNum;
+							++totalRegions;
+						}
 					}
 				}
 			}
 		}
 
-		preset->regions = (struct tsf_region*)TSF_MALLOC(preset->regionNum * sizeof(struct tsf_region));
-		if (!preset->regions)
-		{
-			int i; for (i = 0; i != res->presetNum; i++) TSF_FREE(res->presets[i].regions);
-			TSF_FREE(res->presets);
-			return 0;
-		}
+		if ((unsigned int)preset->regionNum > 250000u) return 0;
+		preset->regions = preset->regionNum
+			? (struct tsf_region*)TSF_MALLOC((size_t)preset->regionNum * sizeof(struct tsf_region))
+			: TSF_NULL;
+		if (preset->regionNum && !preset->regions) return 0;
 		tsf_region_clear(&globalRegion, TSF_TRUE);
 
 		// Zones.
@@ -776,11 +894,13 @@ static int tsf_load_presets(tsf* res, struct tsf_hydra *hydra, unsigned int font
 		{
 			struct tsf_hydra_pgen *ppgen, *ppgenEnd; struct tsf_hydra_inst *pinst; struct tsf_hydra_ibag *pibag, *pibagEnd; struct tsf_hydra_igen *pigen, *pigenEnd;
 			struct tsf_region presetRegion = globalRegion;
+			if (++parserWork > 4000000u) return 0;
 			int hadGenInstrument = 0;
 
 			// Generators.
 			for (ppgen = hydra->pgens + ppbag->genNdx, ppgenEnd = hydra->pgens + ppbag[1].genNdx; ppgen != ppgenEnd; ppgen++)
 			{
+				if (++parserWork > 4000000u) return 0;
 				// Instrument.
 				if (ppgen->genOper == GenInstrument)
 				{
@@ -792,11 +912,13 @@ static int tsf_load_presets(tsf* res, struct tsf_hydra *hydra, unsigned int font
 					pinst = &hydra->insts[whichInst];
 					for (pibag = hydra->ibags + pinst->instBagNdx, pibagEnd = hydra->ibags + pinst[1].instBagNdx; pibag != pibagEnd; pibag++)
 					{
+						if (++parserWork > 4000000u) return 0;
 						// Generators.
 						struct tsf_region zoneRegion = instRegion;
 						int hadSampleID = 0;
 						for (pigen = hydra->igens + pibag->instGenNdx, pigenEnd = hydra->igens + pibag[1].instGenNdx; pigen != pigenEnd; pigen++)
 						{
+							if (++parserWork > 4000000u) return 0;
 							if (pigen->genOper == GenSampleID)
 							{
 								struct tsf_hydra_shdr* pshdr;
@@ -810,7 +932,7 @@ static int tsf_load_presets(tsf* res, struct tsf_hydra *hydra, unsigned int font
 								if (presetRegion.hivel < zoneRegion.hivel) zoneRegion.hivel = presetRegion.hivel;
 
 								//sum regions
-								tsf_region_operator(&zoneRegion, 0, TSF_NULL, &presetRegion);
+								if (!tsf_region_operator(&zoneRegion, 0, TSF_NULL, &presetRegion)) return 0;
 
 								// EG times need to be converted from timecents to seconds.
 								tsf_region_envtosecs(&zoneRegion.ampenv, TSF_TRUE);
@@ -829,16 +951,23 @@ static int tsf_load_presets(tsf* res, struct tsf_hydra *hydra, unsigned int font
 								if (pshdr->endLoop > 0) zoneRegion.loop_end -= 1;
 								if (zoneRegion.loop_end > fontSampleCount) zoneRegion.loop_end = fontSampleCount;
 								if (zoneRegion.pitch_keycenter == -1) zoneRegion.pitch_keycenter = pshdr->originalPitch;
-								zoneRegion.tune += pshdr->pitchCorrection;
+								{
+									long long tune = (long long)zoneRegion.tune + pshdr->pitchCorrection;
+									if (tune < (-2147483647LL - 1) || tune > 2147483647LL) return 0;
+									zoneRegion.tune = (int)tune;
+								}
 								zoneRegion.sample_rate = pshdr->sampleRate;
 								if (zoneRegion.end && zoneRegion.end < fontSampleCount) zoneRegion.end++;
 								else zoneRegion.end = fontSampleCount;
+								if (zoneRegion.offset >= zoneRegion.end || zoneRegion.end > fontSampleCount ||
+									zoneRegion.loop_start > fontSampleCount || zoneRegion.loop_end > fontSampleCount) return 0;
 
+								if (region_index >= preset->regionNum) return 0;
 								preset->regions[region_index] = zoneRegion;
 								region_index++;
 								hadSampleID = 1;
 							}
-							else tsf_region_operator(&zoneRegion, pigen->genOper, &pigen->genAmount, TSF_NULL);
+							else if (!tsf_region_operator(&zoneRegion, pigen->genOper, &pigen->genAmount, TSF_NULL)) return 0;
 						}
 
 						// Handle instrument's global zone.
@@ -850,7 +979,7 @@ static int tsf_load_presets(tsf* res, struct tsf_hydra *hydra, unsigned int font
 					}
 					hadGenInstrument = 1;
 				}
-				else tsf_region_operator(&presetRegion, ppgen->genOper, &ppgen->genAmount, TSF_NULL);
+				else if (!tsf_region_operator(&presetRegion, ppgen->genOper, &ppgen->genAmount, TSF_NULL)) return 0;
 			}
 
 			// Modulators (TODO)
@@ -860,6 +989,7 @@ static int tsf_load_presets(tsf* res, struct tsf_hydra *hydra, unsigned int font
 			if (ppbag == hydra->pbags + pphdr->presetBagNdx && !hadGenInstrument)
 				globalRegion = presetRegion;
 		}
+		if (region_index != preset->regionNum) return 0;
 	}
 	return 1;
 }
@@ -993,9 +1123,11 @@ static int tsf_load_samples(void** pRawBuffer, float** pFloatBuffer, unsigned in
 	// Inline convert the samples from short to float
 	float *res, *out; const short *in;
 	(void)pRawBuffer;
+	if ((chunkSmpl->size & 1u) || chunkSmpl->size / sizeof(short) > TSF_MAX_SAMPLE_COUNT) return 0;
 	*pSmplCount = chunkSmpl->size / (unsigned int)sizeof(short);
-	*pFloatBuffer = (float*)TSF_MALLOC(*pSmplCount * sizeof(float));
-	if (!*pFloatBuffer || !stream->read(stream->data, *pFloatBuffer, chunkSmpl->size)) return 0;
+	if (!*pSmplCount || *pSmplCount > (unsigned int)((size_t)-1) / sizeof(float)) return 0;
+	*pFloatBuffer = (float*)TSF_MALLOC((size_t)*pSmplCount * sizeof(float));
+	if (!*pFloatBuffer || stream->read(stream->data, *pFloatBuffer, chunkSmpl->size) != (int)chunkSmpl->size) return 0;
 	for (res = *pFloatBuffer, out = res + *pSmplCount, in = (short*)res + *pSmplCount; out != res;)
 		*(--out) = (float)(*(--in) / 32767.0);
 	return 1;
@@ -1290,6 +1422,7 @@ static void tsf_voice_render(tsf* f, struct tsf_voice* v, float* outputBuffer, i
 				while (blockSamples-- && tmpSourceSamplePosition < tmpSampleEndDbl)
 				{
 					unsigned int pos = (unsigned int)tmpSourceSamplePosition, nextPos = (pos >= tmpLoopEnd && isLooping ? tmpLoopStart : pos + 1);
+					if (nextPos >= f->fontSampleCount) nextPos = pos;
 
 					// Simple linear interpolation.
 					float alpha = (float)(tmpSourceSamplePosition - pos), val = (input[pos] * (1.0f - alpha) + input[nextPos] * alpha);
@@ -1311,6 +1444,7 @@ static void tsf_voice_render(tsf* f, struct tsf_voice* v, float* outputBuffer, i
 				while (blockSamples-- && tmpSourceSamplePosition < tmpSampleEndDbl)
 				{
 					unsigned int pos = (unsigned int)tmpSourceSamplePosition, nextPos = (pos >= tmpLoopEnd && isLooping ? tmpLoopStart : pos + 1);
+					if (nextPos >= f->fontSampleCount) nextPos = pos;
 
 					// Simple linear interpolation.
 					float alpha = (float)(tmpSourceSamplePosition - pos), val = (input[pos] * (1.0f - alpha) + input[nextPos] * alpha);
@@ -1331,6 +1465,7 @@ static void tsf_voice_render(tsf* f, struct tsf_voice* v, float* outputBuffer, i
 				while (blockSamples-- && tmpSourceSamplePosition < tmpSampleEndDbl)
 				{
 					unsigned int pos = (unsigned int)tmpSourceSamplePosition, nextPos = (pos >= tmpLoopEnd && isLooping ? tmpLoopStart : pos + 1);
+					if (nextPos >= f->fontSampleCount) nextPos = pos;
 
 					// Simple linear interpolation.
 					float alpha = (float)(tmpSourceSamplePosition - pos), val = (input[pos] * (1.0f - alpha) + input[nextPos] * alpha);
@@ -1367,91 +1502,102 @@ TSFDEF tsf* tsf_load(struct tsf_stream* stream)
 	void* rawBuffer = TSF_NULL;
 	float* floatBuffer = TSF_NULL;
 	tsf_u32 smplCount = 0;
+	unsigned int seenLists = 0, seenTables = 0;
 
-	if (!tsf_riffchunk_read(TSF_NULL, &chunkHead, stream) || !TSF_FourCCEquals(chunkHead.id, "sfbk"))
-	{
-		//if (e) *e = TSF_INVALID_NOSF2HEADER;
-		return res;
-	}
-
-	// Read hydra and locate sample data.
+	if (!stream || !stream->read || !stream->skip) return TSF_NULL;
 	TSF_MEMSET(&hydra, 0, sizeof(hydra));
-	while (tsf_riffchunk_read(&chunkHead, &chunkList, stream))
+	if (!tsf_riffchunk_read(TSF_NULL, &chunkHead, stream) || !TSF_FourCCEquals(chunkHead.id, "sfbk") ||
+		chunkHead.size < sizeof(tsf_fourcc) || chunkHead.size > TSF_MAX_SF2_SIZE) goto invalid_file;
+
+	while (chunkHead.size)
 	{
 		struct tsf_riffchunk chunk;
+		if (!tsf_riffchunk_read(&chunkHead, &chunkList, stream)) goto invalid_file;
 		if (TSF_FourCCEquals(chunkList.id, "pdta"))
 		{
-			while (tsf_riffchunk_read(&chunkList, &chunk, stream))
+			if (seenLists & 1u) goto invalid_file;
+			seenLists |= 1u;
+			while (chunkList.size)
 			{
-				#define HandleChunk(chunkName) (TSF_FourCCEquals(chunk.id, #chunkName) && !(chunk.size % chunkName##SizeInFile)) \
+				if (!tsf_riffchunk_read(&chunkList, &chunk, stream)) goto invalid_file;
+				#define HandleChunk(chunkName, bit) \
+					(TSF_FourCCEquals(chunk.id, #chunkName)) \
 					{ \
-						int num = chunk.size / chunkName##SizeInFile, i; \
+						int num, i; \
+						if ((seenTables & (1u << bit)) || chunk.size % chunkName##SizeInFile) goto invalid_file; \
+						seenTables |= (1u << bit); \
+						num = (int)(chunk.size / chunkName##SizeInFile); \
+						if (!num || (unsigned int)num > TSF_MAX_HYDRA_RECORDS || (size_t)num > (size_t)-1 / sizeof(struct tsf_hydra_##chunkName)) goto invalid_file; \
 						hydra.chunkName##Num = num; \
-						hydra.chunkName##s = (struct tsf_hydra_##chunkName*)TSF_MALLOC(num * sizeof(struct tsf_hydra_##chunkName)); \
-						if (!hydra.chunkName##s) goto out_of_memory; \
-						for (i = 0; i < num; ++i) tsf_hydra_read_##chunkName(&hydra.chunkName##s[i], stream); \
+						hydra.chunkName##s = (struct tsf_hydra_##chunkName*)TSF_MALLOC((size_t)num * sizeof(struct tsf_hydra_##chunkName)); \
+						if (!hydra.chunkName##s) goto invalid_file; \
+						for (i = 0; i < num; ++i) if (!tsf_hydra_read_##chunkName(&hydra.chunkName##s[i], stream)) goto invalid_file; \
 					}
 				enum
 				{
-					phdrSizeInFile = 38, pbagSizeInFile =  4, pmodSizeInFile = 10,
-					pgenSizeInFile =  4, instSizeInFile = 22, ibagSizeInFile =  4,
-					imodSizeInFile = 10, igenSizeInFile =  4, shdrSizeInFile = 46
+					phdrSizeInFile = 38, pbagSizeInFile = 4, pmodSizeInFile = 10,
+					pgenSizeInFile = 4, instSizeInFile = 22, ibagSizeInFile = 4,
+					imodSizeInFile = 10, igenSizeInFile = 4, shdrSizeInFile = 46
 				};
-				if      HandleChunk(phdr) else if HandleChunk(pbag) else if HandleChunk(pmod)
-				else if HandleChunk(pgen) else if HandleChunk(inst) else if HandleChunk(ibag)
-				else if HandleChunk(imod) else if HandleChunk(igen) else if HandleChunk(shdr)
-				else stream->skip(stream->data, chunk.size);
+				if      HandleChunk(phdr, 0) else if HandleChunk(pbag, 1) else if HandleChunk(pmod, 2)
+				else if HandleChunk(pgen, 3) else if HandleChunk(inst, 4) else if HandleChunk(ibag, 5)
+				else if HandleChunk(imod, 6) else if HandleChunk(igen, 7) else if HandleChunk(shdr, 8)
+				else if (!stream->skip(stream->data, chunk.size)) goto invalid_file;
 				#undef HandleChunk
+				if (!tsf_riffchunk_finish(&chunk, stream)) goto invalid_file;
 			}
+			if (!tsf_riffchunk_finish(&chunkList, stream)) goto invalid_file;
 		}
 		else if (TSF_FourCCEquals(chunkList.id, "sdta"))
 		{
-			while (tsf_riffchunk_read(&chunkList, &chunk, stream))
+			if (seenLists & 2u) goto invalid_file;
+			seenLists |= 2u;
+			while (chunkList.size)
 			{
-				if ((TSF_FourCCEquals(chunk.id, "smpl")
-						#ifdef STB_VORBIS_INCLUDE_STB_VORBIS_H
-						|| TSF_FourCCEquals(chunk.id, "smpo")
-						#endif
-					) && !rawBuffer && !floatBuffer && chunk.size >= sizeof(short))
+				if (!tsf_riffchunk_read(&chunkList, &chunk, stream)) goto invalid_file;
+				if (TSF_FourCCEquals(chunk.id, "smpl")
+					#ifdef STB_VORBIS_INCLUDE_STB_VORBIS_H
+					|| TSF_FourCCEquals(chunk.id, "smpo")
+					#endif
+					)
 				{
-					if (!tsf_load_samples(&rawBuffer, &floatBuffer, &smplCount, &chunk, stream)) goto out_of_memory;
+					if ((rawBuffer || floatBuffer) || chunk.size < sizeof(short) || chunk.size > TSF_MAX_SF2_SIZE ||
+						!tsf_load_samples(&rawBuffer, &floatBuffer, &smplCount, &chunk, stream)) goto invalid_file;
 				}
-				else stream->skip(stream->data, chunk.size);
+				else if (!stream->skip(stream->data, chunk.size)) goto invalid_file;
+				if (!tsf_riffchunk_finish(&chunk, stream)) goto invalid_file;
 			}
+			if (!tsf_riffchunk_finish(&chunkList, stream)) goto invalid_file;
 		}
-		else stream->skip(stream->data, chunkList.size);
+		else
+		{
+			if (!stream->skip(stream->data, chunkList.size) || !tsf_riffchunk_finish(&chunkList, stream)) goto invalid_file;
+		}
 	}
-	if (!hydra.phdrs || !hydra.pbags || !hydra.pmods || !hydra.pgens || !hydra.insts || !hydra.ibags || !hydra.imods || !hydra.igens || !hydra.shdrs)
-	{
-		//if (e) *e = TSF_INVALID_INCOMPLETE;
-	}
-	else if (!rawBuffer && !floatBuffer)
-	{
-		//if (e) *e = TSF_INVALID_NOSAMPLEDATA;
-	}
-	else
-	{
-		#ifdef STB_VORBIS_INCLUDE_STB_VORBIS_H
-		if (!floatBuffer && !tsf_decode_sf3_samples(rawBuffer, &floatBuffer, &smplCount, &hydra)) goto out_of_memory;
-		#endif
-		res = (tsf*)TSF_MALLOC(sizeof(tsf));
-		if (res) TSF_MEMSET(res, 0, sizeof(tsf));
-		if (!res || !tsf_load_presets(res, &hydra, smplCount)) goto out_of_memory;
-		res->outSampleRate = 44100.0f;
-		res->fontSamples = floatBuffer;
-		floatBuffer = TSF_NULL; // don't free below
-	}
-	if (0)
-	{
-		out_of_memory:
-		TSF_FREE(res);
-		res = TSF_NULL;
-		//if (e) *e = TSF_OUT_OF_MEMORY;
-	}
+	if ((seenTables != 0x1ffu) || !(seenLists & 1u) || !(seenLists & 2u)) goto invalid_file;
+	#ifdef STB_VORBIS_INCLUDE_STB_VORBIS_H
+	if (rawBuffer && !tsf_decode_sf3_samples(rawBuffer, &floatBuffer, &smplCount, &hydra)) goto invalid_file;
+	#endif
+	if (!floatBuffer || !tsf_hydra_validate(&hydra, smplCount)) goto invalid_file;
+	res = (tsf*)TSF_MALLOC(sizeof(tsf));
+	if (!res) goto invalid_file;
+	TSF_MEMSET(res, 0, sizeof(tsf));
+	if (!tsf_load_presets(res, &hydra, smplCount)) goto invalid_file;
+	res->outSampleRate = 44100.0f;
+	res->fontSamples = floatBuffer;
+	res->fontSampleCount = smplCount;
+	floatBuffer = TSF_NULL;
+	goto cleanup;
+
+	invalid_file:
+
+	if (res) tsf_close(res);
+	res = TSF_NULL;
+	cleanup:
 	TSF_FREE(hydra.phdrs); TSF_FREE(hydra.pbags); TSF_FREE(hydra.pmods);
 	TSF_FREE(hydra.pgens); TSF_FREE(hydra.insts); TSF_FREE(hydra.ibags);
 	TSF_FREE(hydra.imods); TSF_FREE(hydra.igens); TSF_FREE(hydra.shdrs);
-	TSF_FREE(rawBuffer);   TSF_FREE(floatBuffer);
+	TSF_FREE(rawBuffer); TSF_FREE(floatBuffer);
 	return res;
 }
 
@@ -1480,8 +1626,11 @@ TSFDEF void tsf_close(tsf* f)
 	if (!f) return;
 	if (!f->refCount || !--(*f->refCount))
 	{
-		struct tsf_preset *preset = f->presets, *presetEnd = preset + f->presetNum;
-		for (; preset != presetEnd; preset++) TSF_FREE(preset->regions);
+		if (f->presets)
+		{
+			struct tsf_preset *preset = f->presets, *presetEnd = preset + f->presetNum;
+			for (; preset != presetEnd; preset++) TSF_FREE(preset->regions);
+		}
 		TSF_FREE(f->presets);
 		TSF_FREE(f->fontSamples);
 		TSF_FREE(f->refCount);
