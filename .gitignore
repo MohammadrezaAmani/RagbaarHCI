@@ -6,6 +6,10 @@ build/
 dist/
 audio/build*/
 
+# Kept locally but omitted from the public source snapshot
+/tests/
+/SECURITY_*.md
+
 # Test, type-check, and tool caches
 .cache/
 .pytest_cache/
