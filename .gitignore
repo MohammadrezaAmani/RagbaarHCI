@@ -1,5 +1,7 @@
 __pycache__/
 *.py[cod]
+.agents/
+.vscode/
 .venv/
 venv/
 build/
