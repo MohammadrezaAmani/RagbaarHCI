@@ -101,10 +101,10 @@ class MusicPlaybackTests(unittest.TestCase):
         self.assertEqual(playback.tempo_bpm, 60)
         self.assertEqual(playback.volume_percent, 100)
         self.assertEqual(playback.trigger_assignments, {
-            "keyboard": 0,
-            "mouse_click": 0,
-            "mouse_move": 0,
-            "scroll": 0,
+            "keyboard": 3,
+            "mouse_click": 3,
+            "mouse_move": 3,
+            "scroll": 3,
             "accompaniment": 0,
         })
         self.assertEqual(MusicPlayback.accompaniment_instrument, 0)
@@ -174,6 +174,7 @@ class MusicPlaybackTests(unittest.TestCase):
 
     def test_held_key_note_only_ends_on_release(self) -> None:
         playback = MusicPlayback()
+        playback.set_trigger_assignment("keyboard", 0)
         audio = _FakeAudio()
         playback._stop_event.clear()
         playback._events.put_nowait(
@@ -207,6 +208,7 @@ class MusicPlaybackTests(unittest.TestCase):
 
     def test_press_and_release_in_one_tick_do_not_leave_a_stuck_note(self) -> None:
         playback = MusicPlayback()
+        playback.set_trigger_assignment("keyboard", 0)
         audio = _FakeAudio()
         playback._stop_event.clear()
         playback._events.put_nowait(
@@ -230,6 +232,7 @@ class MusicPlaybackTests(unittest.TestCase):
 
     def test_mouse_direction_retrigger_keeps_same_pitch_note_offs(self) -> None:
         playback = MusicPlayback()
+        playback.set_trigger_assignment("mouse_move", 0)
         playback.set_tempo(120)
         audio = _FakeAudio()
         audio.note_off_failures_remaining = 1
@@ -268,6 +271,7 @@ class MusicPlaybackTests(unittest.TestCase):
 
     def test_mouse_movement_inactivity_releases_note(self) -> None:
         playback = MusicPlayback()
+        playback.set_trigger_assignment("mouse_move", 0)
         playback.set_tempo(120)
         audio = _FakeAudio()
         playback._stop_event.clear()
@@ -295,6 +299,7 @@ class MusicPlaybackTests(unittest.TestCase):
 
     def test_alternating_scroll_directions_release_both_notes(self) -> None:
         playback = MusicPlayback()
+        playback.set_trigger_assignment("scroll", 0)
         playback.set_tempo(120)
         audio = _FakeAudio()
         playback._stop_event.clear()
@@ -332,6 +337,7 @@ class MusicPlaybackTests(unittest.TestCase):
 
     def test_scroll_holds_note_until_scroll_activity_times_out(self) -> None:
         playback = MusicPlayback()
+        playback.set_trigger_assignment("scroll", 0)
         audio = _FakeAudio()
         playback._stop_event.clear()
         pulse = _MusicInput("scroll", "pulse", "scroll_up", "scroll_up")

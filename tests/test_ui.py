@@ -220,10 +220,10 @@ class RagbaarWindowTests(unittest.TestCase):
                 "Piano", "Bass", "Violin", "Elec Guitar", "Sweep Pad", "Elec Piano",
             ))
             self.assertEqual(window._settings.trigger_assignments, {
-                "keyboard": 0,
-                "mouse_click": 0,
-                "mouse_move": 0,
-                "scroll": 0,
+                "keyboard": 3,
+                "mouse_click": 3,
+                "mouse_move": 3,
+                "scroll": 3,
                 "accompaniment": 0,
             })
             self.assertIn("accompaniment", window._settings._cards)
@@ -237,11 +237,11 @@ class RagbaarWindowTests(unittest.TestCase):
             keyboard_card = window._settings._cards["keyboard"]
             movement_card = window._settings._cards["mouse_move"]
             self.assertLess(keyboard_card.width(), movement_card.width())
-            piano_zone = window._settings._drop_zones[0]
-            self.assertEqual(piano_zone.flow.spacing(), 8)
+            guitar_zone = window._settings._drop_zones[3]
+            self.assertEqual(guitar_zone.flow.spacing(), 8)
             self.assertGreater(
-                piano_zone.flow.heightForWidth(150),
-                piano_zone.flow.heightForWidth(500),
+                guitar_zone.flow.heightForWidth(150),
+                guitar_zone.flow.heightForWidth(500),
             )
             zone_lefts = []
             title_rights = []
@@ -254,8 +254,8 @@ class RagbaarWindowTests(unittest.TestCase):
             self.assertLessEqual(zone_lefts[0] - max(title_rights), 20)
             click_card = window._settings._cards["mouse_click"]
             card_spacing = (
-                click_card.mapTo(piano_zone, QPoint(0, 0)).x()
-                - keyboard_card.mapTo(piano_zone, QPoint(0, 0)).x()
+                click_card.mapTo(guitar_zone, QPoint(0, 0)).x()
+                - keyboard_card.mapTo(guitar_zone, QPoint(0, 0)).x()
                 - keyboard_card.width()
             )
             self.assertEqual(card_spacing, 8)
@@ -264,16 +264,16 @@ class RagbaarWindowTests(unittest.TestCase):
             self.assertEqual(window._settings.trigger_text.text(), "No active triggers")
             window._set_status("Loading instruments", True)
             self.assertTrue(all(not card.isEnabled() for card in window._settings._cards.values()))
-            window._settings._assignment_dropped("mouse_move", 3)
-            self.assertEqual(window._settings.trigger_assignments["mouse_move"], 0)
+            window._settings._assignment_dropped("mouse_move", 2)
+            self.assertEqual(window._settings.trigger_assignments["mouse_move"], 3)
             window._set_status("Listening paused", False)
             self.assertTrue(all(card.isEnabled() for card in window._settings._cards.values()))
-            window._settings._assignment_dropped("mouse_move", 3)
-            self.assertEqual(window._settings.trigger_assignments["mouse_move"], 3)
+            window._settings._assignment_dropped("mouse_move", 2)
+            self.assertEqual(window._settings.trigger_assignments["mouse_move"], 2)
             keyboard_card = window._settings._cards["keyboard"]
             keyboard_card.setFocus()
             QTest.keyClick(keyboard_card, Qt.Key.Key_Down)
-            self.assertEqual(window._settings.trigger_assignments["keyboard"], 1)
+            self.assertEqual(window._settings.trigger_assignments["keyboard"], 4)
             orb_position = window._orb.mapToGlobal(window._orb.rect().topLeft())
             window._close_for_drag(orb_position)
             self.assertFalse(window._controls.isVisible())
