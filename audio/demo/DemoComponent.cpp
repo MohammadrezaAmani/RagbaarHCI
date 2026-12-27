@@ -11,6 +11,12 @@ juce::File pianoSoundfontForDemo()
         .getSiblingFile("FreePats-Upright-Piano-KW.sf2");
 }
 
+juce::File generalMidiSoundfontForDemo()
+{
+    return juce::File::getSpecialLocation(juce::File::currentExecutableFile)
+        .getSiblingFile("TimGM6mb.sf2");
+}
+
 bool isBlackPitchClass(int pitchClass) noexcept
 {
     return pitchClass == 1 || pitchClass == 3 || pitchClass == 6
@@ -179,7 +185,7 @@ void PianoKeyboardComponent::setActiveNote(int note) noexcept
 }
 
 DemoComponent::DemoComponent()
-    : engine_(pianoSoundfontForDemo()),
+    : engine_(pianoSoundfontForDemo(), generalMidiSoundfontForDemo()),
       keyboard_(engine_)
 {
     setSize(780, 260);

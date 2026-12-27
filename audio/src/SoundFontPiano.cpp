@@ -5,8 +5,6 @@
 #define TSF_IMPLEMENTATION
 #include "tsf.h"
 
-#include <algorithm>
-#include <cmath>
 #include <stdexcept>
 #include <utility>
 
@@ -16,9 +14,7 @@ namespace ragbaar::audio
 namespace
 {
 constexpr int maximumVoices = 128;
-constexpr float soundfontGainDb = 4.0f;
-constexpr float outputHeadroom = 0.94f;
-constexpr float limiterDrive = 1.45f;
+constexpr float soundfontGainDb = 0.0f;
 
 int toSoundFontChannel(std::uint8_t channel) noexcept
 {
@@ -31,15 +27,34 @@ SoundFontPiano::SoundFontPiano(const juce::File& soundfontFile, juce::String nam
       name_(std::move(name))
 {
     if (!soundfont_)
-        throw std::runtime_error("TinySoundFont could not load the piano SoundFont");
+        throw std::runtime_error("TinySoundFont could not load the SoundFont file");
 
     if (!tsf_set_max_voices(soundfont_.get(), maximumVoices))
-        throw std::runtime_error("TinySoundFont could not preallocate piano voices");
+        throw std::runtime_error("TinySoundFont could not preallocate SoundFont voices");
 
     for (int channel = 0; channel < 16; ++channel)
     {
         if (!tsf_channel_set_bank_preset(soundfont_.get(), channel, 0, preset))
             throw std::runtime_error("The SoundFont does not contain the requested preset");
+        tsf_channel_set_volume(soundfont_.get(), channel, 1.0f);
+    }
+}
+
+SoundFontPiano::SoundFontPiano(const SoundFontPiano& source, juce::String name,
+                               int bank, int preset)
+    : soundfont_(tsf_copy(source.soundfont_.get()), &tsf_close),
+      name_(std::move(name))
+{
+    if (!soundfont_)
+        throw std::runtime_error("TinySoundFont could not create a shared playback instance");
+
+    if (!tsf_set_max_voices(soundfont_.get(), maximumVoices))
+        throw std::runtime_error("TinySoundFont could not preallocate SoundFont voices");
+
+    for (int channel = 0; channel < 16; ++channel)
+    {
+        if (!tsf_channel_set_bank_preset(soundfont_.get(), channel, bank, preset))
+            throw std::runtime_error("The SoundFont does not contain the requested bank/program");
         tsf_channel_set_volume(soundfont_.get(), channel, 1.0f);
     }
 }
@@ -116,10 +131,15 @@ void SoundFontPiano::render(juce::AudioBuffer<float>& output, int numSamples) no
     {
         const auto leftSample = renderScratch_[static_cast<std::size_t>(sample) * 2U];
         const auto rightSample = renderScratch_[static_cast<std::size_t>(sample) * 2U + 1U];
-        left[sample] += std::tanh(leftSample * limiterDrive) * outputHeadroom;
+        left[sample] += leftSample;
         if (right != nullptr)
-            right[sample] += std::tanh(rightSample * limiterDrive) * outputHeadroom;
+            right[sample] += rightSample;
     }
+}
+
+bool SoundFontPiano::hasActiveVoices() const noexcept
+{
+    return soundfont_ != nullptr && tsf_active_voice_count(soundfont_.get()) > 0;
 }
 
 void SoundFontPiano::allNotesOff(int channel) noexcept

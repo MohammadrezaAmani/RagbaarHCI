@@ -66,10 +66,14 @@ private:
     std::atomic<float> masterVolume_ { 1.0f };
     std::atomic<std::uint64_t> droppedCommands_ { 0 };
     juce::AudioBuffer<float> renderBuffer_;
+    juce::AudioBuffer<float> reverbSendBuffer_;
     juce::Reverb reverb_;
-    juce::dsp::IIR::Filter<float> highPassFilters_[2];
     juce::dsp::Limiter<float> limiter_;
+    juce::SmoothedValue<float> masterVolumeSmoother_;
+    juce::SmoothedValue<float> reverbMixSmoother_;
     std::atomic<float> reverbMix_ { 0.10f };
+    float lastMasterVolumeTarget_ = 1.0f;
+    float lastReverbMixTarget_ = 0.10f;
     double sampleRate_ = 44100.0;
     int maximumBlockSize_ = 0;
     bool initialised_ = false;

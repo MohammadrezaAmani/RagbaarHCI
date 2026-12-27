@@ -13,10 +13,22 @@ namespace ragbaar::audio
 AudioEngine::AudioEngine(juce::File pianoSoundfont, juce::File generalMidiSoundfont)
 {
     if (pianoSoundfont.getFullPathName().isNotEmpty())
-        instruments_.addInstrument(std::make_unique<SoundFontPiano>(pianoSoundfont));
+    {
+        instruments_.addInstrument(
+            std::make_unique<SoundFontInstrument>(pianoSoundfont),
+            makeAcousticPianoPreset());
+    }
+
     if (generalMidiSoundfont.getFullPathName().isNotEmpty())
-        instruments_.addInstrument(std::make_unique<SoundFontPiano>(
-            generalMidiSoundfont, "TimGM General MIDI"));
+    {
+        const SoundFontInstrument soundfontTemplate(generalMidiSoundfont, "TimGM Template");
+        for (auto preset : makeGeneralMidiInstrumentPresets())
+        {
+            auto instrument = std::make_unique<SoundFontInstrument>(
+                soundfontTemplate, preset.name, preset.bank, preset.program);
+            instruments_.addInstrument(std::move(instrument), std::move(preset));
+        }
+    }
 
     instruments_.addInstrument(std::make_unique<Synthesizer>("Soft Sine", 0.0f));
     instruments_.addInstrument(std::make_unique<Synthesizer>("Warm Sine", 0.18f));
@@ -195,7 +207,9 @@ void AudioEngine::audioDeviceAboutToStart(juce::AudioIODevice* device)
 {
     maximumBlockSize_ = juce::jmax(1, device->getCurrentBufferSizeSamples());
     renderBuffer_.setSize(2, maximumBlockSize_, false, true, true);
-    sampleRate_ = device->getCurrentSampleRate();
+    reverbSendBuffer_.setSize(2, maximumBlockSize_, false, true, true);
+    const auto currentSampleRate = device->getCurrentSampleRate();
+    sampleRate_ = currentSampleRate > 0.0 ? currentSampleRate : 44100.0;
     instruments_.prepare(sampleRate_, maximumBlockSize_);
 
     reverb_.setSampleRate(sampleRate_);
@@ -206,25 +220,24 @@ void AudioEngine::audioDeviceAboutToStart(juce::AudioIODevice* device)
         static_cast<juce::uint32>(juce::jmax(1, maximumBlockSize_)),
         2
     };
-    for (auto& filter : highPassFilters_)
-    {
-        filter.prepare(spec);
-        filter.coefficients =
-            juce::dsp::IIR::Coefficients<float>::makeHighPass(sampleRate_, 25.0f);
-        filter.reset();
-    }
-
     limiter_.prepare(spec);
     limiter_.setThreshold(-1.0f);
     limiter_.setRelease(60.0f);
     limiter_.reset();
 
+    masterVolumeSmoother_.reset(sampleRate_, 0.05);
+    lastMasterVolumeTarget_ = masterVolume_.load(std::memory_order_relaxed);
+    masterVolumeSmoother_.setCurrentAndTargetValue(lastMasterVolumeTarget_);
+    reverbMixSmoother_.reset(sampleRate_, 0.08);
+    lastReverbMixTarget_ = reverbMix_.load(std::memory_order_relaxed);
+    reverbMixSmoother_.setCurrentAndTargetValue(lastReverbMixTarget_);
+
     juce::Reverb::Parameters reverbParameters;
-    reverbParameters.roomSize = 0.38f;
-    reverbParameters.damping = 0.58f;
-    reverbParameters.wetLevel = reverbMix_.load(std::memory_order_relaxed);
-    reverbParameters.dryLevel = 1.0f - reverbParameters.wetLevel;
-    reverbParameters.width = 1.0f;
+    reverbParameters.roomSize = 0.42f;
+    reverbParameters.damping = 0.62f;
+    reverbParameters.wetLevel = 1.0f;
+    reverbParameters.dryLevel = 0.0f;
+    reverbParameters.width = 0.92f;
     reverbParameters.freezeMode = 0.0f;
     reverb_.setParameters(reverbParameters);
 }
@@ -253,43 +266,50 @@ void AudioEngine::audioDeviceIOCallbackWithContext(
     {
         const auto blockSize = juce::jmin(maximumBlockSize_, numSamples - offset);
         renderBuffer_.clear(0, blockSize);
+        reverbSendBuffer_.clear(0, blockSize);
 
         AudioCommand command;
         for (int processed = 0; processed < 256 && commands_.tryPop(command); ++processed)
             instruments_.processCommand(command);
 
-        instruments_.render(renderBuffer_, blockSize);
-        const auto reverbMix = reverbMix_.load(std::memory_order_relaxed);
-        juce::Reverb::Parameters reverbParameters;
-        reverbParameters.roomSize = 0.38f;
-        reverbParameters.damping = 0.58f;
-        reverbParameters.wetLevel = reverbMix;
-        reverbParameters.dryLevel = 1.0f - reverbMix;
-        reverbParameters.width = 1.0f;
-        reverbParameters.freezeMode = 0.0f;
-        reverb_.setParameters(reverbParameters);
-
+        instruments_.render(renderBuffer_, reverbSendBuffer_, blockSize);
         if (renderBuffer_.getNumChannels() >= 2)
         {
-            for (int channel = 0; channel < 2; ++channel)
-            {
-                auto* samples = renderBuffer_.getWritePointer(channel);
-                for (int sample = 0; sample < blockSize; ++sample)
-                    samples[sample] = highPassFilters_[channel].processSample(samples[sample]);
-            }
-
             reverb_.processStereo(
-                renderBuffer_.getWritePointer(0),
-                renderBuffer_.getWritePointer(1),
+                reverbSendBuffer_.getWritePointer(0),
+                reverbSendBuffer_.getWritePointer(1),
                 blockSize);
         }
 
+        const auto masterTarget = masterVolume_.load(std::memory_order_relaxed);
+        if (masterTarget != lastMasterVolumeTarget_)
+        {
+            masterVolumeSmoother_.setTargetValue(masterTarget);
+            lastMasterVolumeTarget_ = masterTarget;
+        }
+        const auto reverbTarget = reverbMix_.load(std::memory_order_relaxed);
+        if (reverbTarget != lastReverbMixTarget_)
+        {
+            reverbMixSmoother_.setTargetValue(reverbTarget);
+            lastReverbMixTarget_ = reverbTarget;
+        }
+
+        for (int sample = 0; sample < blockSize; ++sample)
+        {
+            const auto wetMix = reverbMixSmoother_.getNextValue();
+            const auto masterVolume = masterVolumeSmoother_.getNextValue();
+            for (int channel = 0; channel < 2; ++channel)
+            {
+                auto* dry = renderBuffer_.getWritePointer(channel);
+                const auto* wet = reverbSendBuffer_.getReadPointer(channel);
+                dry[sample] = (dry[sample] + wet[sample] * wetMix) * masterVolume;
+            }
+        }
+
         juce::dsp::AudioBlock<float> renderBlock(renderBuffer_);
-        auto renderSubBlock = renderBlock.getSubBlock(0, blockSize);
+        auto renderSubBlock = renderBlock.getSubBlock(0, static_cast<std::size_t>(blockSize));
         const juce::dsp::ProcessContextReplacing<float> limiterContext(renderSubBlock);
         limiter_.process(limiterContext);
-
-        const auto masterVolume = masterVolume_.load(std::memory_order_relaxed);
 
         if (numOutputChannels == 1 && outputChannelData[0] != nullptr)
         {
@@ -308,13 +328,6 @@ void AudioEngine::audioDeviceIOCallbackWithContext(
                         renderBuffer_.getReadPointer(channel),
                         blockSize);
         }
-
-        for (int channel = 0; channel < juce::jmin(2, numOutputChannels); ++channel)
-            if (outputChannelData[channel] != nullptr)
-                juce::FloatVectorOperations::multiply(
-                    outputChannelData[channel] + offset,
-                    masterVolume,
-                    blockSize);
 
         offset += blockSize;
     }

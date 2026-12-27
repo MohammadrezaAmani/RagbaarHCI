@@ -18,6 +18,7 @@ FetchContent_MakeAvailable(JUCE)
 add_library(ragbaar_audio STATIC
     src/AudioEngine.cpp
     src/InstrumentManager.cpp
+    src/InstrumentPreset.cpp
     src/SoundFontPiano.cpp
     src/Synthesizer.cpp
 )
@@ -60,6 +61,9 @@ add_custom_command(TARGET ragbaar_audio_demo POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_CURRENT_SOURCE_DIR}/../ragbaarhci/assets/audio/FreePats-Upright-Piano-KW.sf2"
         "$<TARGET_FILE_DIR:ragbaar_audio_demo>/FreePats-Upright-Piano-KW.sf2"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/../ragbaarhci/assets/audio/TimGM6mb.sf2"
+        "$<TARGET_FILE_DIR:ragbaar_audio_demo>/TimGM6mb.sf2"
 )
 
 if(BUILD_TESTING)
@@ -69,6 +73,23 @@ if(BUILD_TESTING)
     add_test(
         NAME ragbaar_tsf_voice_stealing
         COMMAND ragbaar_tsf_voice_test
+            "${CMAKE_CURRENT_SOURCE_DIR}/../ragbaarhci/assets/audio/TimGM6mb.sf2"
+    )
+
+    add_executable(ragbaar_instrument_lifecycle_test
+        engine-tests/InstrumentManagerLifecycle.cpp
+    )
+    target_link_libraries(ragbaar_instrument_lifecycle_test PRIVATE ragbaar_audio)
+    add_test(NAME ragbaar_instrument_lifecycle COMMAND ragbaar_instrument_lifecycle_test)
+
+    add_executable(ragbaar_audio_preset_test
+        engine-tests/AudioEnginePresets.cpp
+    )
+    target_link_libraries(ragbaar_audio_preset_test PRIVATE ragbaar_audio)
+    add_test(
+        NAME ragbaar_audio_presets
+        COMMAND ragbaar_audio_preset_test
+            "${CMAKE_CURRENT_SOURCE_DIR}/../ragbaarhci/assets/audio/FreePats-Upright-Piano-KW.sf2"
             "${CMAKE_CURRENT_SOURCE_DIR}/../ragbaarhci/assets/audio/TimGM6mb.sf2"
     )
 endif()

@@ -21,6 +21,7 @@ public:
     void prepare(double sampleRate, int maximumBlockSize) override;
     void handleCommand(const AudioCommand& command) noexcept override;
     void render(juce::AudioBuffer<float>& output, int numSamples) noexcept override;
+    bool hasActiveVoices() const noexcept override;
     void allNotesOff(int channel) noexcept override;
     void reset() noexcept override;
 

@@ -90,6 +90,12 @@ void Synthesizer::render(juce::AudioBuffer<float>& output, int numSamples) noexc
             voice.render(output, numSamples, secondHarmonicLevel_);
 }
 
+bool Synthesizer::hasActiveVoices() const noexcept
+{
+    return std::any_of(voices_.begin(), voices_.end(),
+                       [](const Voice& voice) { return voice.active; });
+}
+
 void Synthesizer::allNotesOff(int channel) noexcept
 {
     for (auto& voice : voices_)

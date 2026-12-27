@@ -16,6 +16,7 @@ public:
     virtual void prepare(double sampleRate, int maximumBlockSize) = 0;
     virtual void handleCommand(const AudioCommand& command) noexcept = 0;
     virtual void render(juce::AudioBuffer<float>& output, int numSamples) noexcept = 0;
+    virtual bool hasActiveVoices() const noexcept = 0;
     virtual void allNotesOff(int channel) noexcept = 0;
     virtual void reset() noexcept = 0;
 };
