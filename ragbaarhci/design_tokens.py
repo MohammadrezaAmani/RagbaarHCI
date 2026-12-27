@@ -186,11 +186,14 @@ def stylesheet() -> str:
             padding: 4px;
         }}
         QMenu#trayMenu::item {{
+            border: 1px solid transparent;
             border-radius: 6px;
-            padding: 7px 24px;
+            text-align: left;
+            padding: 7px 10px;
         }}
         QMenu#trayMenu::item:selected {{
             background: {color['surface_hover']};
+            border-color: {color['border_soft']};
         }}
         QMenu#trayMenu::separator {{
             height: 1px;

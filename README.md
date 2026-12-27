@@ -46,7 +46,7 @@ overlay slider. Set the app-wide playback volume independently with the
 volume slider (0–100%, default 100%). In Settings, assign keyboard, mouse, scroll,
 and generated accompaniment to Piano, Fingered Bass, Violin, Clean Electric
 Guitar, Sweep Pad, or Rhodes Electric Piano. By default, Keyboard, Mouse click,
-Mouse movement, and Scroll route to Clean Electric Guitar; generated accompaniment
+Mouse movement, and Scroll route to Rhodes Electric Piano; generated accompaniment
 routes to Piano and can be reassigned with its own card. Reassignment is available
 only while playback is paused. Bass notes are voiced one octave lower; pad and violin
 accompaniment are reduced to avoid a crowded arrangement. Melody velocity is

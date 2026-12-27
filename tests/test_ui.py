@@ -51,10 +51,13 @@ class RagbaarWindowTests(unittest.TestCase):
             self.assertEqual(window._close_button.objectName(), "dockButton")
             self.assertFalse(window._volume_icon.pixmap().isNull())
             self.assertTrue(window._tray_icon.isVisible())
+            tray_actions = window._tray_menu.actions()
             self.assertEqual(
-                [action.text() for action in window._tray_menu.actions()],
+                [action.text() for action in tray_actions],
                 ["Start music", "", "Exit"],
             )
+            self.assertTrue(tray_actions[0].icon().isNull())
+            self.assertTrue(tray_actions[2].icon().isNull())
             self.assertFalse(window._settings_button.property("active"))
             for icon in window._dock_icons.values():
                 self.assertFalse(icon.isNull())
@@ -256,10 +259,10 @@ class RagbaarWindowTests(unittest.TestCase):
                 "Piano", "Bass", "Violin", "Elec Guitar", "Sweep Pad", "Elec Piano",
             ))
             self.assertEqual(window._settings.trigger_assignments, {
-                "keyboard": 3,
-                "mouse_click": 3,
-                "mouse_move": 3,
-                "scroll": 3,
+                "keyboard": 5,
+                "mouse_click": 5,
+                "mouse_move": 5,
+                "scroll": 5,
                 "accompaniment": 0,
             })
             self.assertIn("accompaniment", window._settings._cards)
@@ -273,11 +276,11 @@ class RagbaarWindowTests(unittest.TestCase):
             keyboard_card = window._settings._cards["keyboard"]
             movement_card = window._settings._cards["mouse_move"]
             self.assertLess(keyboard_card.width(), movement_card.width())
-            guitar_zone = window._settings._drop_zones[3]
-            self.assertEqual(guitar_zone.flow.spacing(), 8)
+            electric_piano_zone = window._settings._drop_zones[5]
+            self.assertEqual(electric_piano_zone.flow.spacing(), 8)
             self.assertGreater(
-                guitar_zone.flow.heightForWidth(150),
-                guitar_zone.flow.heightForWidth(500),
+                electric_piano_zone.flow.heightForWidth(150),
+                electric_piano_zone.flow.heightForWidth(500),
             )
             zone_lefts = []
             title_rights = []
@@ -290,8 +293,8 @@ class RagbaarWindowTests(unittest.TestCase):
             self.assertLessEqual(zone_lefts[0] - max(title_rights), 20)
             click_card = window._settings._cards["mouse_click"]
             card_spacing = (
-                click_card.mapTo(guitar_zone, QPoint(0, 0)).x()
-                - keyboard_card.mapTo(guitar_zone, QPoint(0, 0)).x()
+                click_card.mapTo(electric_piano_zone, QPoint(0, 0)).x()
+                - keyboard_card.mapTo(electric_piano_zone, QPoint(0, 0)).x()
                 - keyboard_card.width()
             )
             self.assertEqual(card_spacing, 8)
@@ -301,14 +304,14 @@ class RagbaarWindowTests(unittest.TestCase):
             window._set_status("Loading instruments", True)
             self.assertTrue(all(not card.isEnabled() for card in window._settings._cards.values()))
             window._settings._assignment_dropped("mouse_move", 2)
-            self.assertEqual(window._settings.trigger_assignments["mouse_move"], 3)
+            self.assertEqual(window._settings.trigger_assignments["mouse_move"], 5)
             window._set_status("Listening paused", False)
             self.assertTrue(all(card.isEnabled() for card in window._settings._cards.values()))
             window._settings._assignment_dropped("mouse_move", 2)
             self.assertEqual(window._settings.trigger_assignments["mouse_move"], 2)
             keyboard_card = window._settings._cards["keyboard"]
             keyboard_card.setFocus()
-            QTest.keyClick(keyboard_card, Qt.Key.Key_Down)
+            QTest.keyClick(keyboard_card, Qt.Key.Key_Up)
             self.assertEqual(window._settings.trigger_assignments["keyboard"], 4)
             orb_position = window._orb.mapToGlobal(window._orb.rect().topLeft())
             window._close_for_drag(orb_position)

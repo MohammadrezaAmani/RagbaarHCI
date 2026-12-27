@@ -255,10 +255,10 @@ class MusicPlayback:
         ("Rhodes Electric Piano", 6, 4),
     )
     default_trigger_assignments: ClassVar[dict[str, int]] = {
-        "keyboard": 3,
-        "mouse_click": 3,
-        "mouse_move": 3,
-        "scroll": 3,
+        "keyboard": 5,
+        "mouse_click": 5,
+        "mouse_move": 5,
+        "scroll": 5,
         "accompaniment": 0,
     }
     accompaniment_instrument = 0

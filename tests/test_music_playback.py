@@ -101,10 +101,10 @@ class MusicPlaybackTests(unittest.TestCase):
         self.assertEqual(playback.tempo_bpm, 60)
         self.assertEqual(playback.volume_percent, 100)
         self.assertEqual(playback.trigger_assignments, {
-            "keyboard": 3,
-            "mouse_click": 3,
-            "mouse_move": 3,
-            "scroll": 3,
+            "keyboard": 5,
+            "mouse_click": 5,
+            "mouse_move": 5,
+            "scroll": 5,
             "accompaniment": 0,
         })
         self.assertEqual(MusicPlayback.accompaniment_instrument, 0)

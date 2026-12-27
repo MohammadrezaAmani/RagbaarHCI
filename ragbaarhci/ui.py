@@ -683,9 +683,7 @@ class RagbaarWindow(QWidget):
         self._position_collapsed(initial=True)
         self._tray_menu = QMenu(self)
         self._tray_menu.setObjectName("trayMenu")
-        self._tray_play_action = QAction(
-            QIcon(self._dock_icons["play"]), "Start music", self,
-        )
+        self._tray_play_action = QAction("Start music", self)
         self._tray_play_action.triggered.connect(
             lambda _checked=False: self._toggle_listening()
         )
@@ -1321,13 +1319,12 @@ class RagbaarWindow(QWidget):
 
     def _refresh_tray_action(self) -> None:
         if self._listening_requested:
-            text, icon = "Pause music", "pause"
+            text = "Pause music"
         else:
-            text, icon = "Start music", "play"
+            text = "Start music"
         if self._startup_pending:
             text = "Starting music…"
         self._tray_play_action.setText(text)
-        self._tray_play_action.setIcon(QIcon(self._dock_icons[icon]))
         self._tray_play_action.setEnabled(self._toggle_button.isEnabled())
 
     @Slot(str, bool)
