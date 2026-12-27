@@ -15,7 +15,15 @@ class Synthesizer final : public Instrument
 public:
     static constexpr int maximumPolyphony = 32;
 
-    Synthesizer(juce::String name, float secondHarmonicLevel);
+    enum class ToneProfile
+    {
+        soft,
+        warm,
+        toneFmBass,
+    };
+
+    Synthesizer(juce::String name, float secondHarmonicLevel,
+                ToneProfile toneProfile = ToneProfile::soft);
 
     juce::String getName() const override;
     void prepare(double sampleRate, int maximumBlockSize) override;
@@ -31,6 +39,7 @@ private:
         juce::dsp::Oscillator<float> fundamental;
         juce::dsp::Oscillator<float> secondHarmonic;
         juce::ADSR envelope;
+        juce::dsp::StateVariableTPTFilter<float> filter;
 
         int note = -1;
         int channel = 1;
@@ -45,11 +54,12 @@ private:
 
         void prepare(const juce::dsp::ProcessSpec& spec);
         void start(int midiChannel, int midiNote, float noteVelocity,
-                   float pitchBend, std::uint64_t voiceAge) noexcept;
+                   float pitchBend, std::uint64_t voiceAge,
+                   ToneProfile toneProfile) noexcept;
         void stop(bool allowTailOff) noexcept;
         void setPitchBend(float semitones) noexcept;
         void render(juce::AudioBuffer<float>& output, int numSamples,
-                    float secondHarmonicLevel) noexcept;
+                    float secondHarmonicLevel, ToneProfile toneProfile) noexcept;
         void reset() noexcept;
     };
 
@@ -60,6 +70,7 @@ private:
 
     juce::String name_;
     float secondHarmonicLevel_ = 0.0f;
+    ToneProfile toneProfile_ = ToneProfile::soft;
     double sampleRate_ = 44100.0;
     std::uint64_t voiceAge_ = 0;
     std::array<float, 16> pitchBendSemitones_ {};

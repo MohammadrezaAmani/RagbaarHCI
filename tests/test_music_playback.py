@@ -150,11 +150,12 @@ class MusicPlaybackTests(unittest.TestCase):
             if option[0] == "Violin"
         )
 
-        self.assertEqual(MusicPlayback.instrument_options[bass][2], 33)
+        self.assertEqual(MusicPlayback.instrument_options[bass][1], 10)
+        self.assertIsNone(MusicPlayback.instrument_options[bass][2])
         self.assertEqual(MusicPlayback._arrange_melody_note(60, bass), 48)
         self.assertEqual(MusicPlayback._arrange_accompaniment_notes(
             [55, 60, 67], bass
-        ), [43, 48])
+        ), [43, 48, 55])
         self.assertLessEqual(
             len(MusicPlayback._arrange_accompaniment_notes(
                 [36, 48, 55, 60, 67, 72], guitar
@@ -376,15 +377,15 @@ class MusicPlaybackTests(unittest.TestCase):
         )
         self.assertAlmostEqual(startup_melody_velocity, 0.61008, places=5)
         self.assertIn((1, 60, 0.30), audio.note_ons)
-        self.assertEqual(audio.instrument_selections, [(1, 0), (2, 1), (3, 1), (4, 1)])
-        self.assertEqual(audio.preset_selections, [(2, 33), (3, 40), (4, 27)])
+        self.assertEqual(audio.instrument_selections, [(1, 0), (2, 10), (3, 3), (4, 4)])
+        self.assertEqual(audio.preset_selections, [(3, 40), (4, 27)])
         self.assertEqual(
             MusicPlayback.instrument_options,
             (
                 ("Upright Piano", 0, None),
-                ("Bass Guitar", 1, 33),
-                ("Violin", 1, 40),
-                ("Electric Guitar", 1, 27),
+                ("Bass Guitar", 10, None),
+                ("Violin", 3, 40),
+                ("Electric Guitar", 4, 27),
             ),
         )
 

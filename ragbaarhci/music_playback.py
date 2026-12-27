@@ -248,9 +248,9 @@ class MusicPlayback:
 
     instrument_options = (
         ("Upright Piano", 0, None),
-        ("Bass Guitar", 1, 33),
-        ("Violin", 1, 40),
-        ("Electric Guitar", 1, 27),
+        ("Bass Guitar", 10, None),
+        ("Violin", 3, 40),
+        ("Electric Guitar", 4, 27),
     )
     default_trigger_assignments: ClassVar[dict[str, int]] = {
         "keyboard": 0,
@@ -760,7 +760,7 @@ class MusicPlayback:
         arranged = [int(pitch) for pitch in pitches]
         if name == "Bass Guitar":
             arranged = [int(np.clip(pitch - 12, 28, 55)) for pitch in arranged]
-            arranged = sorted(set(arranged))[:2]
+            arranged = sorted(set(arranged))[-3:]
         elif name == "Violin":
             arranged = [int(np.clip(pitch, 55, 84)) for pitch in arranged]
             arranged = sorted(set(arranged))[-2:]

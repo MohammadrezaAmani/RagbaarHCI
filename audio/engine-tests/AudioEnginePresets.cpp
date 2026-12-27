@@ -1,5 +1,6 @@
 #include "ragbaar/audio/AudioEngine.h"
 #include "ragbaar/audio/SoundFontPiano.h"
+#include "ragbaar/audio/Synthesizer.h"
 
 #include <algorithm>
 #include <array>
@@ -24,7 +25,7 @@ int main(int argumentCount, char* arguments[])
             juce::File(juce::String::fromUTF8(arguments[1])),
             juce::File(juce::String::fromUTF8(arguments[2])));
 
-        constexpr std::array<const char*, 10> expectedNames {
+        constexpr std::array<const char*, 11> expectedNames {
             "Acoustic Piano",
             "Fingered Electric Bass",
             "Picked Electric Bass",
@@ -34,7 +35,8 @@ int main(int argumentCount, char* arguments[])
             "Rhodes Electric Piano",
             "Wurlitzer-style Electric Piano (E.Piano 2)",
             "Soft Sine",
-            "Warm Sine"
+            "Warm Sine",
+            "Tone FM Bass"
         };
 
         if (engine.getInstrumentCount() != static_cast<int>(expectedNames.size()))
@@ -102,6 +104,46 @@ int main(int argumentCount, char* arguments[])
                 soundfontTemplate, preset.name, preset.bank, preset.program);
             if (!verifyNoteOutput(instrument, preset.name))
                 return 1;
+        }
+
+        const auto renderFmBassNotes = [](std::vector<int> notes)
+        {
+            constexpr int sampleCount = 4096;
+            Synthesizer bass(
+                "Tone FM Bass",
+                0.0f,
+                Synthesizer::ToneProfile::toneFmBass);
+            bass.prepare(44100.0, sampleCount);
+            for (const auto note : notes)
+            {
+                AudioCommand noteOn;
+                noteOn.type = CommandType::noteOn;
+                noteOn.channel = 2;
+                noteOn.note = static_cast<std::uint8_t>(note);
+                noteOn.velocity = 0.75f;
+                bass.handleCommand(noteOn);
+            }
+
+            juce::AudioBuffer<float> rendered(2, sampleCount);
+            rendered.clear();
+            bass.render(rendered, sampleCount);
+            std::vector<float> samples(static_cast<std::size_t>(sampleCount) * 2U);
+            for (int channel = 0; channel < 2; ++channel)
+                std::copy_n(rendered.getReadPointer(channel), sampleCount,
+                            samples.begin() + static_cast<std::size_t>(channel) * sampleCount);
+            return samples;
+        };
+
+        const auto singleFmBassNote = renderFmBassNotes({ 36 });
+        const auto overlappingFmBassNotes = renderFmBassNotes({ 36, 48 });
+        auto bassPolyphonyDifference = 0.0;
+        for (std::size_t sample = 0; sample < singleFmBassNote.size(); ++sample)
+            bassPolyphonyDifference += std::abs(
+                overlappingFmBassNotes[sample] - singleFmBassNote[sample]);
+        if (bassPolyphonyDifference < 1.0e-5)
+        {
+            std::cerr << "Tone FM bass did not render overlapping notes\n";
+            return 1;
         }
 
         const auto presetList = makeGeneralMidiInstrumentPresets();

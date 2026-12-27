@@ -17,9 +17,11 @@ constexpr float outputGain = 0.14f;
 constexpr double pi = 3.14159265358979323846;
 }
 
-Synthesizer::Synthesizer(juce::String name, float secondHarmonicLevel)
+Synthesizer::Synthesizer(juce::String name, float secondHarmonicLevel,
+                         ToneProfile toneProfile)
     : name_(std::move(name)),
-      secondHarmonicLevel_(std::clamp(secondHarmonicLevel, 0.0f, 0.5f))
+      secondHarmonicLevel_(std::clamp(secondHarmonicLevel, 0.0f, 0.5f)),
+      toneProfile_(toneProfile)
 {
 }
 
@@ -87,7 +89,7 @@ void Synthesizer::render(juce::AudioBuffer<float>& output, int numSamples) noexc
 {
     for (auto& voice : voices_)
         if (voice.active)
-            voice.render(output, numSamples, secondHarmonicLevel_);
+            voice.render(output, numSamples, secondHarmonicLevel_, toneProfile_);
 }
 
 bool Synthesizer::hasActiveVoices() const noexcept
@@ -115,15 +117,33 @@ void Synthesizer::Voice::prepare(const juce::dsp::ProcessSpec& spec)
     secondHarmonic.initialise([](float phase) { return std::sin(phase); }, 1024);
     fundamental.prepare(spec);
     secondHarmonic.prepare(spec);
+    filter.prepare(spec);
+    filter.setType(juce::dsp::StateVariableTPTFilterType::lowpass);
+    filter.setResonance(0.70710678f);
+    filter.reset();
     sampleRate = spec.sampleRate;
     envelope.setSampleRate(sampleRate);
     envelope.setParameters({ attackSeconds, decaySeconds, sustainLevel, releaseSeconds });
 }
 
 void Synthesizer::Voice::start(int midiChannel, int midiNote, float noteVelocity,
-                               float pitchBend, std::uint64_t voiceAge) noexcept
+                               float pitchBend, std::uint64_t voiceAge,
+                               ToneProfile toneProfile) noexcept
 {
     envelope.reset();
+    if (toneProfile == ToneProfile::toneFmBass)
+    {
+        envelope.setParameters({
+            0.02f,
+            0.20f + noteVelocity * 0.15f,
+            0.45f + noteVelocity * 0.25f,
+            0.50f,
+        });
+    }
+    else
+    {
+        envelope.setParameters({ attackSeconds, decaySeconds, sustainLevel, releaseSeconds });
+    }
     note = midiNote;
     channel = midiChannel;
     velocity = std::clamp(noteVelocity, 0.0f, 1.0f);
@@ -136,6 +156,8 @@ void Synthesizer::Voice::start(int midiChannel, int midiNote, float noteVelocity
     panRight = std::sin(pan * static_cast<float>(pi * 0.5));
 
     setPitchBend(pitchBend);
+    filter.reset();
+    filter.setCutoffFrequency(700.0f);
     envelope.noteOn();
     active = true;
 }
@@ -159,7 +181,8 @@ void Synthesizer::Voice::setPitchBend(float semitones) noexcept
 }
 
 void Synthesizer::Voice::render(juce::AudioBuffer<float>& output, int numSamples,
-                                float secondHarmonicLevel) noexcept
+                                float secondHarmonicLevel,
+                                ToneProfile toneProfile) noexcept
 {
     if (output.getNumChannels() < 1 || numSamples <= 0)
         return;
@@ -171,9 +194,30 @@ void Synthesizer::Voice::render(juce::AudioBuffer<float>& output, int numSamples
 
     for (int sample = 0; sample < numSamples && active; ++sample)
     {
-        const auto tone = fundamental.processSample(0.0f)
-                        + harmonicGain * secondHarmonic.processSample(0.0f);
-        const auto value = tone * envelope.getNextSample() * velocity * outputGain;
+        auto tone = fundamental.processSample(0.0f)
+                  + harmonicGain * secondHarmonic.processSample(0.0f);
+        auto gain = outputGain;
+        if (toneProfile == ToneProfile::toneFmBass)
+        {
+            const auto modulator = secondHarmonic.processSample(0.0f);
+            tone = fundamental.processSample(modulator * (1.8f + velocity * 0.6f));
+            const auto envelopeValue = envelope.getNextSample();
+            const auto filterCutoff = juce::jlimit(
+                70.0f, 5000.0f,
+                70.0f + envelopeValue * envelopeValue * (900.0f + velocity * 1100.0f));
+            filter.setCutoffFrequency(filterCutoff);
+            tone = filter.processSample(0, tone);
+            gain = 0.30f;
+            const auto value = tone * envelopeValue * velocity * gain;
+            left[sample] += value * panLeft;
+            if (right != nullptr)
+                right[sample] += value * panRight;
+            if (!envelope.isActive())
+                reset();
+            continue;
+        }
+        const auto envelopeValue = envelope.getNextSample();
+        const auto value = tone * envelopeValue * velocity * gain;
         left[sample] += value * panLeft;
         if (right != nullptr)
             right[sample] += value * panRight;
@@ -209,7 +253,7 @@ void Synthesizer::startVoice(const AudioCommand& command) noexcept
     const auto channel = clampChannel(command.channel);
     selectedVoice->start(channel, command.note, command.velocity,
                          pitchBendSemitones_[static_cast<std::size_t>(channel - 1)],
-                         ++voiceAge_);
+                         ++voiceAge_, toneProfile_);
 }
 
 void Synthesizer::updatePitchBend(int channel, std::uint16_t value) noexcept

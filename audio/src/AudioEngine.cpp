@@ -32,6 +32,10 @@ AudioEngine::AudioEngine(juce::File pianoSoundfont, juce::File generalMidiSoundf
 
     instruments_.addInstrument(std::make_unique<Synthesizer>("Soft Sine", 0.0f));
     instruments_.addInstrument(std::make_unique<Synthesizer>("Warm Sine", 0.18f));
+    instruments_.addInstrument(std::make_unique<Synthesizer>(
+        "Tone FM Bass",
+        0.0f,
+        Synthesizer::ToneProfile::toneFmBass));
 }
 
 AudioEngine::~AudioEngine()
