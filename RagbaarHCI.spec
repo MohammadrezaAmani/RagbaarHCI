@@ -26,6 +26,7 @@ exe = EXE(
     [],
     exclude_binaries=True,
     name='RagbaarHCI',
+    icon='RagbaarIcon_Icon.ico',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
