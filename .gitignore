@@ -3,7 +3,37 @@ __pycache__/
 .venv/
 venv/
 build/
-audio/build*/
-tests/
-.cache/
 dist/
+audio/build*/
+
+# Test, type-check, and tool caches
+.cache/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
+.pyinstaller/
+
+# Coverage and logs
+.coverage
+coverage.xml
+htmlcov/
+*.log
+
+# Local IDE and environment settings
+.vscode/settings.json
+.idea/
+.env
+.env.*
+!.env.example
+
+# Temporary and operating-system files
+*.tmp
+*.temp
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+Desktop.ini
