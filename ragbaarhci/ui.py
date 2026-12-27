@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
     QSlider, QSystemTrayIcon, QToolTip, QVBoxLayout, QWidget,
 )
 
-from ragbaarhci.design_tokens import stylesheet
+from ragbaarhci.design_tokens import SPACING, stylesheet
 from ragbaarhci.input_capture import CapturedInput, InputCapture
 from ragbaarhci.music_playback import MusicPlayback
 
@@ -405,8 +405,13 @@ class _SettingsWindow(QDialog):
         root.setContentsMargins(0, 0, 0, 0)
         root.addWidget(surface)
         layout = QVBoxLayout(surface)
-        layout.setContentsMargins(20, 18, 20, 20)
-        layout.setSpacing(13)
+        layout.setContentsMargins(
+            SPACING["panel"],
+            14,
+            SPACING["panel"],
+            14,
+        )
+        layout.setSpacing(0)
 
         header = QHBoxLayout()
         title = QLabel("RAGBAARHCI / SETTINGS")
@@ -430,15 +435,23 @@ class _SettingsWindow(QDialog):
         self.tempo_slider.setAccessibleName("Tempo in beats per minute")
         self.tempo_value = QLabel(f"{MusicPlayback.default_tempo_bpm} BPM")
         self.tempo_value.setObjectName("controlValue")
+        self.tempo_value.setFixedWidth(64)
+        self.tempo_value.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
+        self.tempo_slider.setFixedHeight(24)
         self.tempo_slider.valueChanged.connect(
             lambda value: self.tempo_value.setText(f"{value} BPM")
         )
         self.tempo_slider.valueChanged.connect(parent.tempo_requested)
-        self._add_field(layout, "TEMPO", self.tempo_slider, self.tempo_value)
+        tempo_section = QVBoxLayout()
+        tempo_section.setContentsMargins(0, 18, 0, 0)
+        tempo_section.setSpacing(0)
+        self._add_field(tempo_section, "TEMPO", self.tempo_slider, self.tempo_value)
+        layout.addLayout(tempo_section)
 
         assignment_heading = QLabel("INSTRUMENT ASSIGNMENT")
         assignment_heading.setObjectName("eyebrow")
-        layout.addWidget(assignment_heading)
         self.assignment_table = QFrame()
         self.assignment_table.setObjectName("assignmentTable")
         table_layout = QVBoxLayout(self.assignment_table)
@@ -454,7 +467,12 @@ class _SettingsWindow(QDialog):
         identity_width = max(identity.sizeHint().width() for identity in self._instrument_identities)
         for identity in self._instrument_identities:
             identity.setFixedWidth(identity_width)
-        layout.addWidget(self.assignment_table)
+        assignment_section = QVBoxLayout()
+        assignment_section.setContentsMargins(0, 18, 0, 0)
+        assignment_section.setSpacing(6)
+        assignment_section.addWidget(assignment_heading)
+        assignment_section.addWidget(self.assignment_table)
+        layout.addLayout(assignment_section)
         self._render_assignment_cards()
 
         status_heading = QLabel("ENGINE STATUS")
@@ -472,8 +490,12 @@ class _SettingsWindow(QDialog):
         self.trigger_text = QLabel("No active triggers")
         self.trigger_text.setObjectName("eventText")
         self.trigger_text.setWordWrap(True)
-        layout.addWidget(trigger_heading)
-        layout.addWidget(self.trigger_text)
+        trigger_section = QVBoxLayout()
+        trigger_section.setContentsMargins(0, 18, 0, 0)
+        trigger_section.setSpacing(6)
+        trigger_section.addWidget(trigger_heading)
+        trigger_section.addWidget(self.trigger_text)
+        layout.addLayout(trigger_section)
 
     def _make_instrument_row(
         self, selection: int, title: str, icon: str,
@@ -481,7 +503,7 @@ class _SettingsWindow(QDialog):
         row = QFrame()
         row.setObjectName("instrumentRow")
         row_layout = QHBoxLayout(row)
-        row_layout.setContentsMargins(12, 8, 10, 8)
+        row_layout.setContentsMargins(12, 6, 10, 6)
         row_layout.setSpacing(8)
         identity = QWidget(row)
         identity_layout = QHBoxLayout(identity)
@@ -547,11 +569,15 @@ class _SettingsWindow(QDialog):
                    value: QLabel | None = None) -> None:
         heading = QLabel(title)
         heading.setObjectName("eyebrow")
+        heading.setFixedWidth(64)
+        heading.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(SPACING["control"])
+        row.addWidget(heading)
         row.addWidget(control, 1)
         if value is not None:
             row.addWidget(value)
-        layout.addWidget(heading)
         layout.addLayout(row)
 
 

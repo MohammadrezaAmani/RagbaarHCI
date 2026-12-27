@@ -58,9 +58,9 @@ def stylesheet() -> str:
         }}
         QLabel#tagline {{ color: {color['text_muted']}; font-size: 11px; }}
         QLabel#eyebrow {{
-            color: {color['text_muted']};
-            font-size: 9px;
-            font-weight: 700;
+            color: {color['accent']};
+            font-size: 11px;
+            font-weight: 800;
             letter-spacing: 1px;
         }}
         QLabel#statusText {{ color: {color['text_secondary']}; font-size: 11px; }}
