@@ -103,12 +103,32 @@ RAGBAAR_AUDIO_API int ragbaar_audio_select_instrument(void* handle, int index) n
     return static_cast<ragbaar::audio::AudioEngine*>(handle)->selectInstrument(index) ? 1 : 0;
 }
 
+RAGBAAR_AUDIO_API int ragbaar_audio_select_instrument_for_channel(
+    void* handle, int channel, int index) noexcept
+{
+    if (handle == nullptr)
+        return 0;
+
+    return static_cast<ragbaar::audio::AudioEngine*>(handle)
+        ->selectInstrumentForChannel(channel, index) ? 1 : 0;
+}
+
 RAGBAAR_AUDIO_API int ragbaar_audio_select_soundfont_preset(void* handle, int preset) noexcept
 {
     if (handle == nullptr)
         return 0;
 
     return static_cast<ragbaar::audio::AudioEngine*>(handle)->selectSoundFontPreset(preset) ? 1 : 0;
+}
+
+RAGBAAR_AUDIO_API int ragbaar_audio_select_soundfont_preset_for_channel(
+    void* handle, int channel, int preset) noexcept
+{
+    if (handle == nullptr)
+        return 0;
+
+    return static_cast<ragbaar::audio::AudioEngine*>(handle)
+        ->selectSoundFontPresetForChannel(channel, preset) ? 1 : 0;
 }
 
 RAGBAAR_AUDIO_API int ragbaar_audio_set_master_volume(void* handle, float volume) noexcept

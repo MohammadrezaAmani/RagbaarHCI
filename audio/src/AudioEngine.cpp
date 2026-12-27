@@ -104,8 +104,17 @@ bool AudioEngine::allNotesOff(int channel) noexcept
 
 bool AudioEngine::selectInstrument(int index) noexcept
 {
+    return selectInstrumentForChannel(0, index);
+}
+
+bool AudioEngine::selectInstrumentForChannel(int channel, int index) noexcept
+{
+    if (channel < 0 || channel > 16)
+        return false;
+
     AudioCommand command;
     command.type = CommandType::selectInstrument;
+    command.channel = static_cast<std::uint8_t>(channel);
     command.instrumentIndex = index;
     return enqueue(command);
 }
@@ -117,6 +126,19 @@ bool AudioEngine::selectSoundFontPreset(int preset) noexcept
 
     AudioCommand command;
     command.type = CommandType::selectSoundFontPreset;
+    command.channel = 0;
+    command.instrumentIndex = preset;
+    return enqueue(command);
+}
+
+bool AudioEngine::selectSoundFontPresetForChannel(int channel, int preset) noexcept
+{
+    if (channel < 1 || channel > 16 || preset < 0 || preset > 127)
+        return false;
+
+    AudioCommand command;
+    command.type = CommandType::selectSoundFontPreset;
+    command.channel = static_cast<std::uint8_t>(channel);
     command.instrumentIndex = preset;
     return enqueue(command);
 }

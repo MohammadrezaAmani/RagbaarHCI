@@ -3,6 +3,7 @@
 #include "AudioCommand.h"
 #include "Instrument.h"
 
+#include <array>
 #include <memory>
 #include <vector>
 
@@ -22,7 +23,7 @@ public:
 
 private:
     std::vector<std::unique_ptr<Instrument>> instruments_;
-    int activeInstrumentIndex_ = -1;
+    std::array<int, 16> channelInstrumentIndexes_ {};
 };
 
 } // namespace ragbaar::audio

@@ -74,6 +74,35 @@ def stylesheet() -> str:
 
         QLabel#eventText {{ color: {color['text_primary']}; font-size: 12px; font-weight: 600; }}
         QLabel#privacy {{ color: {color['text_muted']}; font-size: 10px; }}
+        QFrame#assignmentTable {{
+            background: rgba(17, 23, 31, 170);
+            border: 1px solid {color['border_soft']};
+            border-radius: {radius['panel']}px;
+        }}
+        QFrame#instrumentRow {{
+            background: transparent;
+            border: 0;
+            border-bottom: 1px solid {color['border_soft']};
+        }}
+        QFrame#instrumentRow:last-child {{ border-bottom: 0; }}
+        QLabel#instrumentIcon {{ color: {color['accent']}; font-size: 18px; }}
+        QLabel#instrumentTitle {{ color: {color['text_secondary']}; font-size: 11px; font-weight: 700; }}
+        QFrame#assignmentDropZone {{
+            background: rgba(255, 255, 255, 5);
+            border: 1px dashed rgba(137, 157, 182, 90);
+            border-radius: {radius['control']}px;
+        }}
+        QFrame#assignmentDropZone[dropActive="true"] {{ border-color: {color['accent']}; }}
+        QFrame#triggerCard {{
+            background: {color['panel']};
+            border: 1px solid {color['border']};
+            border-radius: 9px;
+        }}
+        QFrame#triggerCard:hover {{ background: {color['panel_hover']}; border-color: #526174; }}
+        QFrame#triggerCard:focus {{ border: 1px solid {color['focus']}; }}
+        QLabel#triggerIcon {{ color: {color['accent']}; font-size: 15px; font-weight: 700; }}
+        QLabel#triggerTitle {{ color: {color['text_primary']}; font-size: 10px; font-weight: 600; }}
+        QLabel#dropHint {{ color: {color['text_subtle']}; font-size: 10px; padding-left: 6px; }}
         QFrame#controlPanel {{
             background: {color['panel']};
             border: 1px solid {color['border_soft']};

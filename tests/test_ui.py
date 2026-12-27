@@ -5,7 +5,8 @@ import time
 import unittest
 
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtWidgets import QApplication, QGridLayout
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QGridLayout, QLabel
 
 from ragbaarhci.ui import RagbaarWindow
 
@@ -183,13 +184,36 @@ class RagbaarWindowTests(unittest.TestCase):
             self.assertTrue(window._settings.isVisible())
             self.assertEqual(window._settings.tempo_slider.minimum(), 50)
             self.assertEqual(window._settings.tempo_slider.maximum(), 120)
-            self.assertEqual(
-                [window._settings.instrument_selector.itemText(index)
-                 for index in range(window._settings.instrument_selector.count())],
-                ["Upright Piano", "Electric Piano", "Sweep Pad", "Electric Guitar", "Violin", "Bass Guitar"],
+            settings_labels = [
+                label.text() for label in window._settings.findChildren(QLabel)
+            ]
+            self.assertIn("RAGBAARHCI / SETTINGS", settings_labels)
+            self.assertEqual(window._settings.instrument_titles, (
+                "Piano", "Bass", "Violin", "Elec Guitar",
+            ))
+            self.assertEqual(window._settings.trigger_assignments, {
+                "keyboard": 0,
+                "mouse_click": 0,
+                "mouse_move": 0,
+                "scroll": 0,
+            })
+            self.assertNotIn("accompaniment", window._settings._cards)
+            for card in window._settings._cards.values():
+                self.assertFalse(card.findChild(QLabel, "triggerIcon").pixmap().isNull())
+            instrument_icons = window._settings.assignment_table.findChildren(
+                QLabel, "instrumentIcon",
             )
+            self.assertEqual(len(instrument_icons), 4)
+            self.assertTrue(all(not icon.pixmap().isNull() for icon in instrument_icons))
+            self.assertTrue(window._settings.status_text.isHidden())
             self.assertEqual(window._settings.status_text.text(), "Paused")
             self.assertEqual(window._settings.trigger_text.text(), "No active triggers")
+            window._settings._assignment_dropped("mouse_move", 3)
+            self.assertEqual(window._settings.trigger_assignments["mouse_move"], 3)
+            keyboard_card = window._settings._cards["keyboard"]
+            keyboard_card.setFocus()
+            QTest.keyClick(keyboard_card, Qt.Key.Key_Down)
+            self.assertEqual(window._settings.trigger_assignments["keyboard"], 1)
             orb_position = window._orb.mapToGlobal(window._orb.rect().topLeft())
             window._close_for_drag(orb_position)
             self.assertFalse(window._controls.isVisible())

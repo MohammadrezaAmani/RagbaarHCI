@@ -7,8 +7,10 @@ import json
 import queue
 import threading
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import ClassVar
 
 import numpy as np
 
@@ -172,8 +174,14 @@ class JuceAudioBridge:
         self._library.ragbaar_audio_select_instrument.argtypes = [
             ctypes.c_void_p, ctypes.c_int,
         ]
+        self._library.ragbaar_audio_select_instrument_for_channel.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
+        ]
         self._library.ragbaar_audio_select_soundfont_preset.argtypes = [
             ctypes.c_void_p, ctypes.c_int,
+        ]
+        self._library.ragbaar_audio_select_soundfont_preset_for_channel.argtypes = [
+            ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
         ]
         self._library.ragbaar_audio_set_master_volume.argtypes = [
             ctypes.c_void_p, ctypes.c_float,
@@ -207,8 +215,18 @@ class JuceAudioBridge:
     def select_instrument(self, index: int) -> bool:
         return bool(self._library.ragbaar_audio_select_instrument(self._handle, index))
 
+    def select_instrument_for_channel(self, channel: int, index: int) -> bool:
+        return bool(self._library.ragbaar_audio_select_instrument_for_channel(
+            self._handle, channel, index,
+        ))
+
     def select_soundfont_preset(self, preset: int) -> bool:
         return bool(self._library.ragbaar_audio_select_soundfont_preset(self._handle, preset))
+
+    def select_soundfont_preset_for_channel(self, channel: int, preset: int) -> bool:
+        return bool(self._library.ragbaar_audio_select_soundfont_preset_for_channel(
+            self._handle, channel, preset,
+        ))
 
     def set_master_volume(self, volume: float) -> bool:
         return bool(self._library.ragbaar_audio_set_master_volume(self._handle, volume))
@@ -230,28 +248,19 @@ class MusicPlayback:
 
     instrument_options = (
         ("Upright Piano", 0, None),
-        ("Electric Piano", 1, 4),
-        ("Sweep Pad", 1, 95),
-        ("Electric Guitar", 1, 27),
-        ("Violin", 1, 40),
         ("Bass Guitar", 1, 33),
+        ("Violin", 1, 40),
+        ("Electric Guitar", 1, 27),
     )
-    instrument_reverb_mix = (
-        0.10,
-        0.07,
-        0.12,
-        0.08,
-        0.06,
-        0.025,
-    )
-    instrument_accompaniment_limits = (
-        8,
-        6,
-        3,
-        5,
-        2,
-        2,
-    )
+    default_trigger_assignments: ClassVar[dict[str, int]] = {
+        "keyboard": 0,
+        "mouse_click": 0,
+        "mouse_move": 0,
+        "scroll": 0,
+    }
+    accompaniment_instrument = 0
+    instrument_reverb_mix = (0.10, 0.025, 0.06, 0.08)
+    instrument_accompaniment_limits = (8, 2, 2, 5)
     accompaniment_velocity = 0.30
     melody_velocity_gain = 1.2
     default_tempo_bpm = 60
@@ -271,7 +280,7 @@ class MusicPlayback:
         self._instrument_lock = threading.Lock()
         self._volume_lock = threading.Lock()
         self._tempo_bpm = self.default_tempo_bpm
-        self._instrument_selection = 0
+        self._trigger_assignments = dict(self.default_trigger_assignments)
         self._volume_percent = 100
         self._last_scroll_note = 0.0
         self._thread: threading.Thread | None = None
@@ -292,16 +301,36 @@ class MusicPlayback:
             self._tempo_bpm = tempo
 
     @property
-    def instrument_selection(self) -> int:
+    def trigger_assignments(self) -> dict[str, int]:
         with self._instrument_lock:
-            return self._instrument_selection
+            return dict(self._trigger_assignments)
+
+    def set_trigger_assignment(self, source: str, selection: int | None) -> None:
+        if source not in self.default_trigger_assignments:
+            raise ValueError(f"Unsupported trigger source: {source}")
+        if selection is not None:
+            selection = int(selection)
+            if not 0 <= selection < len(self.instrument_options):
+                raise ValueError(f"Unsupported instrument selection: {selection}")
+        with self._instrument_lock:
+            if selection is None:
+                self._trigger_assignments.pop(source, None)
+            else:
+                self._trigger_assignments[source] = selection
 
     def set_instrument(self, selection: int) -> None:
+        """Retain the legacy API by assigning every trigger to one instrument."""
         selection = int(selection)
         if not 0 <= selection < len(self.instrument_options):
             raise ValueError(f"Unsupported instrument selection: {selection}")
         with self._instrument_lock:
-            self._instrument_selection = selection
+            self._trigger_assignments = {
+                source: selection for source in self.default_trigger_assignments
+            }
+
+    def _assignment_for(self, source: str) -> int | None:
+        with self._instrument_lock:
+            return self._trigger_assignments.get(source)
 
     @property
     def volume_percent(self) -> int:
@@ -418,14 +447,14 @@ class MusicPlayback:
         movement_deadline: float | None = None
         current_tempo = self.tempo_bpm
         tick_duration = self._clock_interval(current_tempo)
-        current_instrument = self.instrument_selection
         current_volume = -1
         requested_volume = self.volume_percent
         if audio.set_master_volume(requested_volume / 100.0):
             current_volume = requested_volume
-        if not self._apply_instrument(audio, current_instrument):
-            self._report_status("Instrument selection command queue is full")
-        audio.set_reverb_mix(self.instrument_reverb_mix[current_instrument])
+        for selection in range(len(self.instrument_options)):
+            if not self._apply_instrument(audio, selection):
+                self._report_status("Instrument selection command queue is full")
+        audio.set_reverb_mix(self.instrument_reverb_mix[0])
 
         startup_frame = generator.next_frame(melody_top_n=1)
         for _ in range(3):
@@ -438,68 +467,50 @@ class MusicPlayback:
             np.flatnonzero(startup_frame[Pop909Generator.melody_slice])
             + Pop909Generator.pitch_low
         )
-        if startup_melody.size:
-            startup_note = self._arrange_melody_note(int(startup_melody[0]), current_instrument)
+        melody_selection = self._assignment_for("keyboard")
+        if startup_melody.size and melody_selection is not None:
+            melody_channel = melody_selection + 1
+            startup_note = self._arrange_melody_note(int(startup_melody[0]), melody_selection)
             if audio.note_on(
-                1,
+                melody_channel,
                 startup_note,
-                self._velocity_for("startup", current_instrument),
+                self._velocity_for("startup", melody_selection),
             ):
                 scheduled_offs.append((
                     startup_time + 2.0 * tick_duration,
-                    1,
+                    melody_channel,
                     startup_note,
                     None,
                 ))
             else:
                 self._report_status("Audio command queue is full")
 
-        startup_accompaniment = self._arrange_accompaniment_notes(
+        raw_startup_accompaniment = (
             np.flatnonzero(startup_frame[Pop909Generator.accompaniment_slice])
-            + Pop909Generator.pitch_low,
-            current_instrument,
+            + Pop909Generator.pitch_low
+        )
+        accompaniment_selection = self.accompaniment_instrument
+        accompaniment_channel = accompaniment_selection + 1
+        startup_accompaniment = self._arrange_accompaniment_notes(
+            raw_startup_accompaniment, accompaniment_selection,
         )
         for pitch in startup_accompaniment:
             if not audio.note_on(
-                10,
+                accompaniment_channel,
                 int(pitch),
-                self._accompaniment_velocity_for(current_instrument),
+                self._accompaniment_velocity_for(accompaniment_selection),
             ):
                 self._report_status("Audio command queue is full")
-        self._accompaniment_notes = {
-            int(pitch) for pitch in (
-                np.flatnonzero(startup_frame[Pop909Generator.accompaniment_slice])
-                + Pop909Generator.pitch_low
-            )
-        }
+        self._accompaniment_notes = {int(pitch) for pitch in raw_startup_accompaniment}
         self._rendered_accompaniment_notes = {
-            int(pitch) for pitch in startup_accompaniment
+            (accompaniment_channel, int(pitch))
+            for pitch in startup_accompaniment
         }
         self._report_status(f"Music started · {current_tempo} BPM")
         next_tick = time.monotonic() + tick_duration
 
         while not self._stop_event.is_set():
             now = time.monotonic()
-            requested_instrument = self.instrument_selection
-            if requested_instrument != current_instrument:
-                if self._apply_instrument(audio, requested_instrument):
-                    audio.set_reverb_mix(self.instrument_reverb_mix[requested_instrument])
-                    for note in sorted(getattr(self, "_rendered_accompaniment_notes", set())):
-                        audio.note_off(10, note)
-                    current_instrument = requested_instrument
-                    current_accompaniment = self._arrange_accompaniment_notes(
-                        np.asarray(sorted(self._accompaniment_notes), dtype=np.int16),
-                        requested_instrument,
-                    )
-                    for note in sorted(current_accompaniment):
-                        audio.note_on(
-                            10,
-                            note,
-                            self._accompaniment_velocity_for(requested_instrument),
-                        )
-                    self._rendered_accompaniment_notes = set(current_accompaniment)
-                else:
-                    self._report_status("Instrument selection command queue is full")
 
             requested_volume = self.volume_percent
             if requested_volume != current_volume:
@@ -619,12 +630,13 @@ class MusicPlayback:
                                         active_scroll_id,
                                     ))
                         pending_scroll_ids.add(event.identifier)
-                        latest_trigger_by_identifier[event.identifier] = len(triggers)
-                        triggers.append(event)
-                        released_triggers.append(False)
+                        if self._assignment_for(event.source) is not None:
+                            latest_trigger_by_identifier[event.identifier] = len(triggers)
+                            triggers.append(event)
+                            released_triggers.append(False)
                     continue
 
-                if event.action == "onset":
+                if event.action == "onset" and self._assignment_for(event.source) is not None:
                     latest_trigger_by_identifier[event.identifier] = len(triggers)
                     triggers.append(event)
                     released_triggers.append(False)
@@ -633,7 +645,10 @@ class MusicPlayback:
             melody_pitches = np.flatnonzero(frame[Pop909Generator.melody_slice]) + Pop909Generator.pitch_low
 
             for trigger_index, (event, pitch) in enumerate(zip(triggers, melody_pitches)):
-                note = self._arrange_melody_note(int(pitch), current_instrument)
+                instrument_selection = self._assignment_for(event.source)
+                if instrument_selection is None:
+                    continue
+                note = self._arrange_melody_note(int(pitch), instrument_selection)
                 previous = active_notes.pop(event.identifier, None)
                 if previous is not None:
                     scheduled_offs.append((
@@ -643,7 +658,7 @@ class MusicPlayback:
                         event.identifier,
                     ))
 
-                channel = 1
+                channel = instrument_selection + 1
                 scheduled_offs = [
                     pending_off
                     for pending_off in scheduled_offs
@@ -653,7 +668,7 @@ class MusicPlayback:
                         and pending_off[2] == note
                     )
                 ]
-                velocity = self._velocity_for(event.event_class, current_instrument)
+                velocity = self._velocity_for(event.event_class, instrument_selection)
                 if not audio.note_on(channel, note, velocity):
                     self._report_status("Audio command queue is full")
                     continue
@@ -679,19 +694,24 @@ class MusicPlayback:
                 + Pop909Generator.pitch_low
             )
             raw_accompaniment = {int(note) for note in raw_accompaniment_pitches}
-            rendered_accompaniment = set(self._arrange_accompaniment_notes(
+            accompaniment_selection = self.accompaniment_instrument
+            accompaniment_channel = accompaniment_selection + 1
+            arranged_accompaniment = self._arrange_accompaniment_notes(
                 np.asarray(sorted(raw_accompaniment), dtype=np.int16),
-                current_instrument,
-            ))
+                accompaniment_selection,
+            )
+            rendered_accompaniment = {
+                (accompaniment_channel, note) for note in arranged_accompaniment
+            }
             previous_accompaniment = getattr(self, "_rendered_accompaniment_notes", set())
-            for note in sorted(rendered_accompaniment - previous_accompaniment):
+            for channel, note in sorted(rendered_accompaniment - previous_accompaniment):
                 audio.note_on(
-                    10,
+                    channel,
                     note,
-                    self._accompaniment_velocity_for(current_instrument),
+                    self._accompaniment_velocity_for(accompaniment_selection),
                 )
-            for note in sorted(previous_accompaniment - rendered_accompaniment):
-                audio.note_off(10, note)
+            for channel, note in sorted(previous_accompaniment - rendered_accompaniment):
+                audio.note_off(channel, note)
             self._accompaniment_notes = raw_accompaniment
             self._rendered_accompaniment_notes = rendered_accompaniment
 
@@ -706,9 +726,10 @@ class MusicPlayback:
     @staticmethod
     def _apply_instrument(audio: JuceAudioBridge, selection: int) -> bool:
         _name, engine_index, preset = MusicPlayback.instrument_options[selection]
-        if not audio.select_instrument(engine_index):
+        channel = selection + 1
+        if not audio.select_instrument_for_channel(channel, engine_index):
             return False
-        return preset is None or audio.select_soundfont_preset(preset)
+        return preset is None or audio.select_soundfont_preset_for_channel(channel, preset)
 
     @classmethod
     def _velocity_for(cls, event_class: str, instrument_selection: int = 0) -> float:
@@ -722,26 +743,12 @@ class MusicPlayback:
             base_velocity = 0.72
         else:
             base_velocity = 0.62
-        instrument_gain = (
-            1.0,
-            0.92,
-            0.72,
-            0.88,
-            0.78,
-            0.82,
-        )[instrument_selection]
+        instrument_gain = (1.0, 0.82, 0.78, 0.88)[instrument_selection]
         return min(1.0, base_velocity * cls.melody_velocity_gain * instrument_gain)
 
     @classmethod
     def _accompaniment_velocity_for(cls, instrument_selection: int) -> float:
-        return (
-            0.30,
-            0.24,
-            0.14,
-            0.20,
-            0.15,
-            0.22,
-        )[instrument_selection]
+        return (0.30, 0.22, 0.15, 0.20)[instrument_selection]
 
     @classmethod
     def _arrange_melody_note(cls, note: int, instrument_selection: int) -> int:
@@ -754,7 +761,7 @@ class MusicPlayback:
     @classmethod
     def _arrange_accompaniment_notes(
         cls,
-        pitches: object,
+        pitches: Iterable[int],
         instrument_selection: int,
     ) -> list[int]:
         name = cls.instrument_options[instrument_selection][0]
@@ -765,9 +772,6 @@ class MusicPlayback:
         elif name == "Violin":
             arranged = [int(np.clip(pitch, 55, 84)) for pitch in arranged]
             arranged = sorted(set(arranged))[-2:]
-        elif name == "Sweep Pad":
-            arranged = [int(np.clip(pitch, 36, 84)) for pitch in arranged]
-            arranged = sorted(set(arranged))[-3:]
         else:
             limit = cls.instrument_accompaniment_limits[instrument_selection]
             arranged = sorted(set(arranged))[-limit:]

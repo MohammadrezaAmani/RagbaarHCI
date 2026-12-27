@@ -2,21 +2,22 @@ from __future__ import annotations
 
 import signal
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import (
-    QAbstractAnimation, QEasingCurve, QEvent, QObject, QPoint, QParallelAnimationGroup,
-    QPropertyAnimation, QRect, QSize, QThread, QTimer, Qt, Signal, Slot,
+    QAbstractAnimation, QEasingCurve, QEvent, QMimeData, QObject,
+    QParallelAnimationGroup, QPoint, QPropertyAnimation, QRect, QSize, QThread,
+    QTimer, Qt, Signal, Slot,
 )
 from PySide6.QtGui import (
-    QAction, QCloseEvent, QColor, QCursor, QIcon, QImageReader, QLinearGradient,
+    QAction, QCloseEvent, QColor, QCursor, QDrag, QIcon, QImageReader, QLinearGradient,
     QMouseEvent, QPainter, QPainterPath, QPixmap,
 )
 from PySide6.QtWidgets import (
-    QApplication, QBoxLayout, QComboBox, QDialog, QFrame, QGraphicsOpacityEffect,
-    QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QLabel, QMenu, QPushButton, QSlider,
-    QSystemTrayIcon, QToolTip,
-    QVBoxLayout, QWidget,
+    QApplication, QBoxLayout, QDialog, QFrame, QGraphicsDropShadowEffect,
+    QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QLabel, QMenu, QPushButton,
+    QSlider, QSystemTrayIcon, QToolTip, QVBoxLayout, QWidget,
 )
 
 from ragbaarhci.design_tokens import stylesheet
@@ -43,9 +44,9 @@ class CaptureWorker(QObject):
     def set_tempo(self, bpm: int) -> None:
         self._music.set_tempo(bpm)
 
-    @Slot(int)
-    def set_instrument(self, selection: int) -> None:
-        self._music.set_instrument(selection)
+    @Slot(str, int)
+    def set_trigger_assignment(self, source: str, selection: int) -> None:
+        self._music.set_trigger_assignment(source, selection)
 
     @Slot(int)
     def set_volume(self, percent: int) -> None:
@@ -180,14 +181,153 @@ class _LogoOrb(QPushButton):
                                (self.height() - logo.height()) // 2, logo)
 
 
+class _TriggerCard(QFrame):
+    mime_type = "application/x-ragbaar-trigger"
+
+    def __init__(self, source: str, title: str, icon: QPixmap) -> None:
+        super().__init__()
+        self.source = source
+        self.selection: int | None = None
+        self.assignment_changed: Callable[[str, int], None] | None = None
+        self._drag_start: QPoint | None = None
+        self.setObjectName("triggerCard")
+        self.setFixedSize(150, 42)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.setToolTip(f"Drag {title} to an instrument")
+        self.setAccessibleName(f"{title} trigger; draggable")
+        row = QHBoxLayout(self)
+        row.setContentsMargins(10, 6, 10, 6)
+        row.setSpacing(8)
+        glyph = QLabel()
+        glyph.setObjectName("triggerIcon")
+        glyph.setFixedSize(20, 20)
+        glyph.setPixmap(icon.scaled(
+            18, 18, Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        ))
+        glyph.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        name = QLabel(title)
+        name.setObjectName("triggerTitle")
+        name.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        row.addWidget(glyph)
+        row.addWidget(name, 1)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._drag_start = event.position().toPoint()
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if (
+            self._drag_start is None
+            or not event.buttons() & Qt.MouseButton.LeftButton
+            or (event.position().toPoint() - self._drag_start).manhattanLength()
+            < QApplication.startDragDistance()
+        ):
+            super().mouseMoveEvent(event)
+            return
+        drag = QDrag(self)
+        mime = QMimeData()
+        mime.setData(self.mime_type, self.source.encode("utf-8"))
+        drag.setMimeData(mime)
+        drag.exec(Qt.DropAction.MoveAction)
+        self._drag_start = None
+
+    def keyPressEvent(self, event) -> None:
+        if self.selection is not None and self.assignment_changed is not None:
+            if event.key() == Qt.Key.Key_Up:
+                self.assignment_changed(self.source, max(0, self.selection - 1))
+                event.accept()
+                return
+            if event.key() == Qt.Key.Key_Down:
+                self.assignment_changed(
+                    self.source,
+                    min(len(MusicPlayback.instrument_options) - 1, self.selection + 1),
+                )
+                event.accept()
+                return
+        super().keyPressEvent(event)
+
+
+class _InstrumentDropZone(QFrame):
+    def __init__(self, selection: int, assignment_changed) -> None:
+        super().__init__()
+        self.selection = selection
+        self.assignment_changed = assignment_changed
+        self.setObjectName("assignmentDropZone")
+        self.setAcceptDrops(True)
+        self.grid = QGridLayout(self)
+        self.grid.setContentsMargins(8, 7, 8, 7)
+        self.grid.setHorizontalSpacing(7)
+        self.grid.setVerticalSpacing(6)
+        self.placeholder = QLabel("Drop triggers here")
+        self.placeholder.setObjectName("dropHint")
+
+    def _set_drop_active(self, active: bool) -> None:
+        self.setProperty("dropActive", active)
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+    def dragEnterEvent(self, event) -> None:
+        if event.mimeData().hasFormat(_TriggerCard.mime_type):
+            self._set_drop_active(True)
+            event.setDropAction(Qt.DropAction.MoveAction)
+            event.accept()
+        else:
+            event.ignore()
+
+    def dragMoveEvent(self, event) -> None:
+        if event.mimeData().hasFormat(_TriggerCard.mime_type):
+            self._set_drop_active(True)
+            event.setDropAction(Qt.DropAction.MoveAction)
+            event.accept()
+        else:
+            event.ignore()
+
+    def dragLeaveEvent(self, event) -> None:
+        self._set_drop_active(False)
+        event.accept()
+
+    def dropEvent(self, event) -> None:
+        self._set_drop_active(False)
+        if not event.mimeData().hasFormat(_TriggerCard.mime_type):
+            event.ignore()
+            return
+        source = bytes(event.mimeData().data(_TriggerCard.mime_type)).decode("utf-8")
+        self.assignment_changed(source, self.selection)
+        event.setDropAction(Qt.DropAction.MoveAction)
+        event.accept()
+
+
 class _SettingsWindow(QDialog):
+    trigger_cards = (
+        ("keyboard", "Keyboard", "keyboard.png"),
+        ("mouse_move", "Mouse movement", "mouse movement.png"),
+        ("scroll", "Scroll", "mouse scroll.png"),
+        ("mouse_click", "Mouse click", "mouse click.png"),
+    )
+    instrument_titles = ("Piano", "Bass", "Violin", "Elec Guitar")
+    instrument_icons = ("piano.png", "bass.png", "violin.png", "elec-guitar.png")
+
     def __init__(self, parent: RagbaarWindow, close_icon: QPixmap) -> None:
         super().__init__(parent, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint)
         self.setWindowTitle("Ragbaar settings")
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setObjectName("settingsWindow")
-        self.setMinimumWidth(300)
+        self.setMinimumWidth(750)
         self.setStyleSheet(stylesheet())
+        self._icon_set = Path(__file__).resolve().parent / "assets" / "icons" / "set"
+        self.trigger_assignments = dict(MusicPlayback.default_trigger_assignments)
+        self._cards = {
+            source: _TriggerCard(
+                source, title, parent._load_tinted_pixmap(self._icon_set / icon_name),
+            )
+            for source, title, icon_name in self.trigger_cards
+        }
+        for card in self._cards.values():
+            card.assignment_changed = self._assignment_dropped
+        self._drop_zones: list[_InstrumentDropZone] = []
 
         surface = QFrame(self)
         surface.setObjectName("surface")
@@ -195,11 +335,11 @@ class _SettingsWindow(QDialog):
         root.setContentsMargins(0, 0, 0, 0)
         root.addWidget(surface)
         layout = QVBoxLayout(surface)
-        layout.setContentsMargins(18, 16, 18, 18)
-        layout.setSpacing(12)
+        layout.setContentsMargins(20, 18, 20, 20)
+        layout.setSpacing(13)
 
         header = QHBoxLayout()
-        title = QLabel("RAGBAAR  /  SETTINGS")
+        title = QLabel("RAGBAARHCI / SETTINGS")
         title.setObjectName("brand")
         header.addWidget(title)
         header.addStretch(1)
@@ -226,13 +366,22 @@ class _SettingsWindow(QDialog):
         self.tempo_slider.valueChanged.connect(parent.tempo_requested)
         self._add_field(layout, "TEMPO", self.tempo_slider, self.tempo_value)
 
-        self.instrument_selector = QComboBox()
-        self.instrument_selector.setObjectName("instrumentSelector")
-        self.instrument_selector.setAccessibleName("Generated instrument")
-        for name, _engine_index, _preset in MusicPlayback.instrument_options:
-            self.instrument_selector.addItem(name)
-        self.instrument_selector.currentIndexChanged.connect(parent.instrument_requested)
-        self._add_field(layout, "INSTRUMENT", self.instrument_selector)
+        assignment_heading = QLabel("INSTRUMENT ASSIGNMENT")
+        assignment_heading.setObjectName("eyebrow")
+        layout.addWidget(assignment_heading)
+        self.assignment_table = QFrame()
+        self.assignment_table.setObjectName("assignmentTable")
+        table_layout = QVBoxLayout(self.assignment_table)
+        table_layout.setContentsMargins(0, 0, 0, 0)
+        table_layout.setSpacing(0)
+        for selection, (instrument_title, instrument_icon) in enumerate(
+            zip(self.instrument_titles, self.instrument_icons)
+        ):
+            table_layout.addWidget(self._make_instrument_row(
+                selection, instrument_title, instrument_icon,
+            ))
+        layout.addWidget(self.assignment_table)
+        self._render_assignment_cards()
 
         status_heading = QLabel("ENGINE STATUS")
         status_heading.setObjectName("eyebrow")
@@ -241,6 +390,8 @@ class _SettingsWindow(QDialog):
         self.status_text.setWordWrap(True)
         layout.addWidget(status_heading)
         layout.addWidget(self.status_text)
+        status_heading.hide()
+        self.status_text.hide()
 
         trigger_heading = QLabel("ACTIVE TRIGGERS")
         trigger_heading.setObjectName("eyebrow")
@@ -249,6 +400,71 @@ class _SettingsWindow(QDialog):
         self.trigger_text.setWordWrap(True)
         layout.addWidget(trigger_heading)
         layout.addWidget(self.trigger_text)
+
+    def _make_instrument_row(
+        self, selection: int, title: str, icon: str,
+    ) -> QFrame:
+        row = QFrame()
+        row.setObjectName("instrumentRow")
+        row_layout = QHBoxLayout(row)
+        row_layout.setContentsMargins(12, 8, 10, 8)
+        row_layout.setSpacing(14)
+        identity = QWidget(row)
+        identity.setFixedWidth(138)
+        identity_layout = QHBoxLayout(identity)
+        identity_layout.setContentsMargins(0, 0, 0, 0)
+        identity_layout.setSpacing(9)
+        glyph = QLabel()
+        glyph.setObjectName("instrumentIcon")
+        glyph.setFixedSize(26, 26)
+        instrument_pixmap = self.parent()._load_tinted_pixmap(self._icon_set / icon)
+        glyph.setPixmap(instrument_pixmap.scaled(
+            24, 24, Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        ))
+        name = QLabel(title)
+        name.setObjectName("instrumentTitle")
+        if selection == MusicPlayback.accompaniment_instrument:
+            name.setToolTip("Accompaniment is fixed to Piano")
+        identity_layout.addWidget(glyph)
+        identity_layout.addWidget(name, 1)
+        zone = _InstrumentDropZone(selection, self._assignment_dropped)
+        zone.setAccessibleName(f"{title} instrument assignment drop area")
+        row_layout.addWidget(identity)
+        row_layout.addWidget(zone, 1)
+        self._drop_zones.append(zone)
+        return row
+
+    def _assignment_dropped(self, source: str, selection: int) -> None:
+        if self.trigger_assignments.get(source) == selection:
+            return
+        self.trigger_assignments[source] = selection
+        self._render_assignment_cards()
+        self.parent().assignment_requested.emit(source, selection)
+
+    def _render_assignment_cards(self) -> None:
+        for zone in self._drop_zones:
+            while zone.grid.count():
+                item = zone.grid.takeAt(0)
+                widget = item.widget()
+                if widget is not None and widget is not zone.placeholder:
+                    widget.hide()
+        grouped: dict[int, list[_TriggerCard]] = {}
+        for source, selection in self.trigger_assignments.items():
+            card = self._cards[source]
+            card.selection = selection
+            grouped.setdefault(selection, []).append(card)
+        for selection, zone in enumerate(self._drop_zones):
+            cards = grouped.get(selection, [])
+            if not cards:
+                zone.grid.addWidget(zone.placeholder, 0, 0)
+                zone.placeholder.show()
+            else:
+                zone.placeholder.hide()
+                for index, card in enumerate(cards):
+                    card.setParent(zone)
+                    zone.grid.addWidget(card, index // 3, index % 3)
+                    card.show()
 
     @staticmethod
     def _add_field(layout: QVBoxLayout, title: str, control: QWidget,
@@ -268,7 +484,7 @@ class RagbaarWindow(QWidget):
     stop_requested = Signal()
     shutdown_requested = Signal()
     tempo_requested = Signal(int)
-    instrument_requested = Signal(int)
+    assignment_requested = Signal(str, int)
     volume_requested = Signal(int)
 
     ORB_SIZE = 54
@@ -336,7 +552,7 @@ class RagbaarWindow(QWidget):
         self.start_requested.connect(self._worker.start_listening)
         self.stop_requested.connect(self._worker.stop_listening)
         self.tempo_requested.connect(self._worker.set_tempo)
-        self.instrument_requested.connect(self._worker.set_instrument)
+        self.assignment_requested.connect(self._worker.set_trigger_assignment)
         self.volume_requested.connect(self._worker.set_volume)
         self.shutdown_requested.connect(self._worker.shutdown)
         self._worker.event_received.connect(self._show_event)

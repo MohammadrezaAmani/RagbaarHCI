@@ -22,8 +22,8 @@ class _FakeGenerator:
 class _FakeAudio:
     def __init__(self) -> None:
         self.note_ons: list[tuple[int, int, float]] = []
-        self.instrument_selections: list[int] = []
-        self.preset_selections: list[int] = []
+        self.instrument_selections: list[tuple[int, int]] = []
+        self.preset_selections: list[tuple[int, int]] = []
         self.master_volumes: list[float] = []
         self.note_offs: list[tuple[int, int]] = []
         self.first_note = threading.Event()
@@ -34,23 +34,23 @@ class _FakeAudio:
     def note_on(self, channel: int, note: int, velocity: float) -> bool:
         self.note_ons.append((channel, note, velocity))
         self.first_note.set()
-        if channel == 1 and note == 64:
+        if channel in (1, 2) and note == 64:
             self.held_note_on.set()
         return True
 
     def note_off(self, channel: int, note: int) -> bool:
         self.note_offs.append((channel, note))
-        if channel == 1 and note == 64:
+        if channel in (1, 2) and note == 64:
             self.held_note_off_at = time.monotonic()
             self.held_note_off.set()
         return True
 
-    def select_instrument(self, index: int) -> bool:
-        self.instrument_selections.append(index)
+    def select_instrument_for_channel(self, channel: int, index: int) -> bool:
+        self.instrument_selections.append((channel, index))
         return True
 
-    def select_soundfont_preset(self, preset: int) -> bool:
-        self.preset_selections.append(preset)
+    def select_soundfont_preset_for_channel(self, channel: int, preset: int) -> bool:
+        self.preset_selections.append((channel, preset))
         return True
 
     def set_master_volume(self, volume: float) -> bool:
@@ -84,6 +84,13 @@ class MusicPlaybackTests(unittest.TestCase):
 
         self.assertEqual(playback.tempo_bpm, 60)
         self.assertEqual(playback.volume_percent, 100)
+        self.assertEqual(playback.trigger_assignments, {
+            "keyboard": 0,
+            "mouse_click": 0,
+            "mouse_move": 0,
+            "scroll": 0,
+        })
+        self.assertEqual(MusicPlayback.accompaniment_instrument, 0)
         self.assertEqual(playback.note_release_tail, 0.15)
         self.assertEqual(playback._clock_interval(playback.tempo_bpm), 0.25)
         self.assertAlmostEqual(MusicPlayback._velocity_for("typing_key"), 0.744)
@@ -103,14 +110,24 @@ class MusicPlaybackTests(unittest.TestCase):
         playback.set_volume(101)
         self.assertEqual(playback.volume_percent, 100)
 
+    def test_trigger_assignments_can_be_changed_or_cleared(self) -> None:
+        playback = MusicPlayback()
+        playback.set_trigger_assignment("mouse_move", 3)
+        self.assertEqual(playback.trigger_assignments["mouse_move"], 3)
+
+        playback.set_trigger_assignment("mouse_move", None)
+        self.assertNotIn("mouse_move", playback.trigger_assignments)
+        with self.assertRaises(ValueError):
+            playback.set_trigger_assignment("unknown", 0)
+
     def test_bass_and_dense_instruments_use_arrangement_profiles(self) -> None:
         bass = next(
             index for index, option in enumerate(MusicPlayback.instrument_options)
             if option[0] == "Bass Guitar"
         )
-        pad = next(
+        guitar = next(
             index for index, option in enumerate(MusicPlayback.instrument_options)
-            if option[0] == "Sweep Pad"
+            if option[0] == "Electric Guitar"
         )
         violin = next(
             index for index, option in enumerate(MusicPlayback.instrument_options)
@@ -124,15 +141,15 @@ class MusicPlaybackTests(unittest.TestCase):
         ), [43, 48])
         self.assertLessEqual(
             len(MusicPlayback._arrange_accompaniment_notes(
-                [36, 48, 55, 60, 67, 72], pad
+                [36, 48, 55, 60, 67, 72], guitar
             )),
-            3,
+            5,
         )
         accompaniment = MusicPlayback._arrange_accompaniment_notes(
             [48, 55, 60, 67, 72], violin
         )
         self.assertLessEqual(len(accompaniment), 2)
-        self.assertLess(MusicPlayback._accompaniment_velocity_for(pad), 0.20)
+        self.assertGreater(MusicPlayback._accompaniment_velocity_for(guitar), 0.15)
 
     def test_held_key_note_only_ends_on_release(self) -> None:
         playback = MusicPlayback()
@@ -203,11 +220,13 @@ class MusicPlaybackTests(unittest.TestCase):
         thread.start()
         try:
             self.assertTrue(audio.held_note_on.wait(1.0))
+            self.assertIn((1, 64, 0.576), audio.note_ons)
             time.sleep(0.10)
             playback._events.put_nowait(pulse)
             time.sleep(0.35)
             self.assertNotIn((1, 64), audio.note_offs)
             self.assertTrue(audio.held_note_off.wait(0.8))
+            self.assertIn((1, 64), audio.note_offs)
         finally:
             playback._stop_event.set()
             thread.join(1.0)
@@ -215,7 +234,7 @@ class MusicPlaybackTests(unittest.TestCase):
 
     def test_model_generated_music_starts_without_an_input_trigger(self) -> None:
         playback = MusicPlayback()
-        playback.set_instrument(2)
+        playback.set_instrument(1)
         audio = _FakeAudio()
         playback._stop_event.clear()
         thread = threading.Thread(target=playback._play_events, args=(_FakeGenerator(), audio))
@@ -235,21 +254,19 @@ class MusicPlaybackTests(unittest.TestCase):
         startup_melody_velocity = next(
             velocity
             for channel, _note, velocity in audio.note_ons
-            if channel == 1
+            if channel == 2
         )
-        self.assertAlmostEqual(startup_melody_velocity, 0.53568, places=5)
-        self.assertIn((10, 60, 0.14), audio.note_ons)
-        self.assertEqual(audio.instrument_selections, [1])
-        self.assertEqual(audio.preset_selections, [95])
+        self.assertAlmostEqual(startup_melody_velocity, 0.61008, places=5)
+        self.assertIn((1, 60, 0.30), audio.note_ons)
+        self.assertEqual(audio.instrument_selections, [(1, 0), (2, 1), (3, 1), (4, 1)])
+        self.assertEqual(audio.preset_selections, [(2, 33), (3, 40), (4, 27)])
         self.assertEqual(
             MusicPlayback.instrument_options,
             (
                 ("Upright Piano", 0, None),
-                ("Electric Piano", 1, 4),
-                ("Sweep Pad", 1, 95),
-                ("Electric Guitar", 1, 27),
-                ("Violin", 1, 40),
                 ("Bass Guitar", 1, 33),
+                ("Violin", 1, 40),
+                ("Electric Guitar", 1, 27),
             ),
         )
 

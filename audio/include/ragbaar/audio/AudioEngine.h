@@ -33,7 +33,9 @@ public:
     bool pitchBend(int channel, int value) noexcept;
     bool allNotesOff(int channel = 0) noexcept;
     bool selectInstrument(int index) noexcept;
+    bool selectInstrumentForChannel(int channel, int index) noexcept;
     bool selectSoundFontPreset(int preset) noexcept;
+    bool selectSoundFontPresetForChannel(int channel, int preset) noexcept;
     void setMasterVolume(float volume) noexcept;
     void setReverbMix(float wetMix) noexcept;
     bool addInstrument(std::unique_ptr<Instrument> instrument);

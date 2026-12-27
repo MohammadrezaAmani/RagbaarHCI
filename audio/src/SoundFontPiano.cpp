@@ -88,9 +88,17 @@ void SoundFontPiano::handleCommand(const AudioCommand& command) noexcept
             break;
 
         case CommandType::selectSoundFontPreset:
-            for (int midiChannel = 0; midiChannel < 16; ++midiChannel)
-                tsf_channel_set_bank_preset(soundfont_.get(), midiChannel, 0,
-                                            command.instrumentIndex);
+            if (command.channel == 0)
+            {
+                for (int midiChannel = 0; midiChannel < 16; ++midiChannel)
+                    tsf_channel_set_bank_preset(
+                        soundfont_.get(), midiChannel, 0, command.instrumentIndex);
+            }
+            else
+            {
+                tsf_channel_set_bank_preset(
+                    soundfont_.get(), channel, 0, command.instrumentIndex);
+            }
             break;
     }
 }
