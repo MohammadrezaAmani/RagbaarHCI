@@ -5,7 +5,8 @@
 </p>
 
 <p align="center"><strong>Event-Driven Music Generation for Human-Computer Interaction</strong></p>
- [📥 Download Link](https://github.com/poripouria/RagbaarHCI/releases/download/v0.1.0/RagbaarHCI-v0.1.0-portable.zip)
+
+[📥 Download Link](https://github.com/poripouria/RagbaarHCI/releases/download/v0.1.0/RagbaarHCI-v0.1.0-portable.zip)
 
 RagbaarHCI is a lightweight Windows desktop application that transforms keyboard and mouse activity into real-time music. It combines a PySide6 overlay, OS-level input capture, the ONNX model (LSTM trained on POP909 Dataset), and a native JUCE audio engine. 
 
