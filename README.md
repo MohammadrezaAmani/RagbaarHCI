@@ -17,6 +17,8 @@ RagbaarHCI is part of the [RagbaarNet](https://github.com/poripouria/RagbaarNet)
 - Provides piano, bass, violin, guitar, pad, and electric-piano sounds.
 - Supports JUCE audio output and system MIDI devices.
 - Offers a floating overlay with playback, tempo, volume, and instrument controls.
+- No GPU needed; runs on CPU-only systems.
+
 ## Requirements
 
 Portable builds target 64-bit Windows 10 version 1809 or later and Windows 11. Windows 7 and Windows Server 2016 are outside the supported scope; Qt 6.12 requires Windows 10 version 1809 or later.
