@@ -19,9 +19,19 @@ RagbaarHCI is part of the [RagbaarNet](https://github.com/poripouria/RagbaarNet)
 - Offers a floating overlay with playback, tempo, volume, and instrument controls.
 ## Requirements
 
-RagbaarHCI is currently intended for Windows. A tested Windows-version support matrix has not been established.
+Portable builds target 64-bit Windows 10 version 1809 or later and Windows 11. Windows 7 and Windows Server 2016 are outside the supported scope; Qt 6.12 requires Windows 10 version 1809 or later.
 
 To run from source, install Python 3.12 or later and the packages in `requirements.txt`. Building the native audio bridge additionally requires CMake 3.22 or later, Git, Visual Studio 2022 with the Desktop development with C++ workload, and network access for the first JUCE fetch.
+
+The dependency ranges keep PySide6 on the final Qt release line supporting Windows 10 and NumPy on the 2.3 line, whose Windows wheels have a lower x86 CPU baseline. The portable PyInstaller build omits Qt translation catalogs, which the application does not load, while retaining Qt plugins for dynamic loading, the ONNX model, and both required SoundFonts.
+
+To create a Portable ZIP after building the native audio bridge, install the verified packaging tools and run:
+
+```powershell
+python -m pip install PyInstaller==6.22.3 pyinstaller-hooks-contrib==2026.11
+python -m PyInstaller --noconfirm --clean .\RagbaarHCI.spec
+python .\scripts\package_portable.py .\dist\RagbaarHCI .\dist\RagbaarHCI-v0.1.0-alpha-portable-optimized.zip
+```
 
 ## Build and run
 

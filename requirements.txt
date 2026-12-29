@@ -1,4 +1,6 @@
-PySide6-Essentials>=6.7
+# Qt 6.12 is the last Qt release line supporting Windows 10.
+PySide6-Essentials>=6.12,<6.13
 pynput>=1.7.7
-numpy>=1.26,<3
+# NumPy 2.4+ raises the x86-64 wheel baseline to x86-64-v2.
+numpy>=2.3.5,<2.4
 onnxruntime>=1.20,<2

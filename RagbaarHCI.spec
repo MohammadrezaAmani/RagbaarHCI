@@ -18,6 +18,10 @@ a.binaries = [
     entry for entry in a.binaries
     if entry[0].replace('/', '\\').lower() != 'pyside6\\opengl32sw.dll'
 ]
+a.datas = [
+    entry for entry in a.datas
+    if not entry[0].replace('\\', '/').lower().startswith('pyside6/translations/')
+]
 pyz = PYZ(a.pure)
 
 exe = EXE(
