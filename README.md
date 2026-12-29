@@ -1,4 +1,4 @@
-# RagbaarHCI
+# RagbaarHCI [📥Download](https://github.com/poripouria/RagbaarHCI/releases/download/v0.1.0/RagbaarHCI-v0.1.0-portable.zip)
 
 <p align="center">
   <img src="ragbaarhci/assets/UI-preview.jpg" alt="RagbaarHCI User Interface" width=""/>
