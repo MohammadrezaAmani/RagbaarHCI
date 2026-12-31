@@ -24,7 +24,8 @@ jobs:
             os: ubuntu-latest
             platform: linux
           - name: Windows
-            os: windows-latest
+            # Match the Visual Studio 2022 generator used below and in the Makefile.
+            os: windows-2022
             platform: windows
           - name: macOS
             os: macos-latest
