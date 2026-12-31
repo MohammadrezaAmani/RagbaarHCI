@@ -18,7 +18,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 REQUIRED_FILES = {
     "windows": (
         "RagbaarHCI.exe",
-        "_internal/PySide6/Qt/plugins/platforms/qwindows.dll",
+        "_internal/PySide6/plugins/platforms/qwindows.dll",
         "_internal/audio/build-msvc/Release/RagbaarAudioBridge.dll",
         "_internal/ragbaarhci/assets/music/pop909.onnx",
         "_internal/ragbaarhci/assets/audio/FreePats-Upright-Piano-KW.sf2",
