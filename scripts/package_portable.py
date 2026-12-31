@@ -96,7 +96,8 @@ def package_portable(
                 info.compress_type = ZIP_DEFLATED
                 info.create_system = 0
                 if sys.platform != "win32" and file_path.name == "RagbaarHCI":
-                    info.external_attr = 0o755 << 16  # keep the launcher executable
+                    info.create_system = 3  # Tell ZIP extractors to read Unix permissions.
+                    info.external_attr = 0o100755 << 16
                 with file_path.open("rb") as source_file, archive.open(
                     info, "w",
                 ) as archive_file:
