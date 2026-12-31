@@ -1,43 +1,72 @@
 # RagbaarHCI JUCE audio prototype
 
-This contains the C++ audio engine, a small JUCE test application, and
-`RagbaarAudioBridge.dll`, a narrow C ABI used by the PySide6 desktop app. The
-engine remains independent of the UI, Python input listeners, Tone.js, LoopMIDI,
-and FL Studio. The desktop app loads the bundled CC0 Kawai upright piano and
-TimGM6mb General MIDI SoundFonts; TinySoundFont renders them inside the JUCE audio
-callback. The overlay can select upright piano, electric piano, Sweep Pad, clean
-electric guitar, violin, and electric bass guitar presets.
+This contains the C++ audio engine, a small optional JUCE test application, and
+the native audio bridge (`RagbaarAudioBridge.dll` on Windows,
+`libRagbaarAudioBridge.so` on Linux, `libRagbaarAudioBridge.dylib` on macOS) —
+a narrow C ABI used by the PySide6 desktop app. The engine remains independent
+of the UI, Python input listeners, Tone.js, LoopMIDI, and FL Studio. The
+desktop app loads the bundled CC0 Kawai upright piano and TimGM6mb General
+MIDI SoundFonts; TinySoundFont renders them inside the JUCE audio callback. The
+overlay can select upright piano, electric piano, Sweep Pad, clean electric
+guitar, violin, and electric bass guitar presets.
 
 ## Build requirements
 
 - CMake 3.22 or later
 - Git
-- Visual Studio 2022 with the Desktop development with C++ workload (Windows)
-- Network access on the first configure so CMake can fetch JUCE 8.0.8
+- A C++17 compiler: Visual Studio 2022 with the Desktop development with C++
+  workload (Windows), gcc or clang (Linux), Xcode command line tools (macOS)
+- Linux only: ALSA development headers (`libasound2-dev` on Debian/Ubuntu,
+  `alsa-lib-devel` on Fedora, `alsa-lib` on Arch)
+- Network access on the first configure so CMake can fetch JUCE 8.0.8 (or pass
+  a local JUCE checkout: `JUCE_DIR=/path/to/JUCE` / `-DFETCHCONTENT_SOURCE_DIR_JUCE=...`)
 
-Configure and build the JUCE bridge needed by RagbaarHCI from the repository root:
+## Configure and build the bridge
+
+The repository Makefile wraps all of this (`make bridge-linux`,
+`make bridge-windows`, `make bridge-macos`); the raw commands are:
+
+Windows (MSVC):
 
 ```powershell
 cmake -S audio -B audio/build-msvc -G "Visual Studio 17 2022" -A x64
 cmake --build audio/build-msvc --target ragbaar_audio_bridge --config Release --parallel 4
 ```
 
-The standalone GUI demo is optional; build it separately with
-`cmake --build audio/build-msvc --target ragbaar_audio_demo --config Release --parallel 4`.
+Linux:
 
-The Python desktop app loads `audio/build-msvc/Release/RagbaarAudioBridge.dll`.
-It also requires `FreePats-Upright-Piano-KW.sf2` and `TimGM6mb.sf2` from
-`ragbaarhci/assets/audio`.
-After installing the Python requirements and building the bridge, run
-`python main.py` and click **Start listening**. Global keyboard, directional mouse
-movement, clicks, and scroll trigger notes from the Pop909 model through the JUCE
-piano by default. Settings can optionally route MIDI to any output exposed by
-JUCE on the system, including installed virtual cables and physical MIDI ports.
+```sh
+cmake -S audio -B audio/build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build audio/build-linux --target ragbaar_audio_bridge --parallel 4
+```
 
-To test the engine independently, run
-`audio/build-msvc/ragbaar_audio_demo_artefacts/Release/RagbaarAudioDemo.exe`.
-Select an instrument and click the on-screen piano, or choose a connected MIDI
-input. Audio is sent to the Windows audio device selected by JUCE.
+macOS:
+
+```sh
+cmake -S audio -B audio/build-macos -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build audio/build-macos --target ragbaar_audio_bridge --parallel 4
+```
+
+The resulting bridge is loaded by the desktop app from:
+
+| Platform | Bridge output |
+|---|---|
+| Windows | `audio/build-msvc/Release/RagbaarAudioBridge.dll` |
+| Linux | `audio/build-linux/libRagbaarAudioBridge.so` |
+| macOS | `audio/build-macos/libRagbaarAudioBridge.dylib` |
+
+An `RAGBAAR_AUDIO_BRIDGE` environment variable can override the path (useful
+for distro packaging and testing).
+
+The optional standalone GUI demo additionally needs desktop window-system dev
+libraries (X11 stack on Linux). Enable it with `-DRAGBAAR_BUILD_DEMO=ON` and
+build the `ragbaar_audio_demo` target.
+
+## Run the engine tests
+
+```sh
+ctest --test-dir audio/build-linux --output-on-failure   # or build-msvc / build-macos
+```
 
 ## Engine layout
 
@@ -60,7 +89,8 @@ input. Audio is sent to the Windows audio device selected by JUCE.
   the active instrument on the audio thread.
 - `CommandQueue` is a bounded, allocation-free MPSC queue for channel-aware
   note-on, note-off, pitch bend, all-notes-off, instrument-selection, and
-  SoundFont-preset commands.
+  SoundFont-preset commands. The same header is reused by the Android native
+  engine.
 
 Voice state is only touched by the audio callback. MIDI and UI threads enqueue
 fixed-size commands; they do not lock or mutate voices. Render buffers and
@@ -76,11 +106,12 @@ registering them with `AudioEngine::addInstrument()` before calling
 
 JUCE 8 is available under its AGPLv3 or commercial terms. Review the current
 JUCE licence before distributing a closed-source RagbaarHCI executable; a
-standalone `.exe` does not remove those obligations. TinySoundFont is MIT-licensed
+standalone build does not remove those obligations. TinySoundFont is MIT-licensed
 (see `third_party/tinysoundfont/LICENSE`); the piano SF2 is CC0 1.0 and its
 license text is in `ragbaarhci/assets/audio/FREEPATS-CC0.txt`. Standalone
-PyInstaller packaging must include the bridge DLL, its runtime dependencies,
+PyInstaller packaging must include the bridge library, its runtime dependencies,
 the Pop909 ONNX/config/seed assets, both SoundFonts, and the SoundFont license
 notices. TimGM6mb is GPL-2.0; its license text is bundled at
 `ragbaarhci/assets/audio/TimGM6mb-GPL-2.0.txt`, with attribution in the adjacent
-notice file.
+notice file. Linux portable builds bundle `libasound.so.2` next to the bridge
+so they also run on minimal systems; keep the `$ORIGIN` rpath when copying it.

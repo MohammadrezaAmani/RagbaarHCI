@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import signal
 import time
 from collections.abc import Callable
@@ -12,7 +13,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QAction, QCloseEvent, QColor, QCursor, QDrag, QIcon, QImageReader, QLinearGradient,
-    QMouseEvent, QPainter, QPainterPath, QPixmap,
+    QMouseEvent, QPainter, QPainterPath, QPalette, QPixmap,
 )
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QDialog, QFrame, QGraphicsDropShadowEffect,
@@ -39,6 +40,10 @@ class CaptureWorker(QObject):
         super().__init__()
         self._capture = InputCapture()
         self._music = MusicPlayback()
+        self.global_input_supported = self._capture.global_listeners_supported
+        # Set by the window: Wayland sessions hear nothing through global
+        # hooks even when the listeners technically start.
+        self.pad_preferred = False
         self._health_timer = QTimer(self)
         self._health_timer.setInterval(500)
         self._health_timer.timeout.connect(self._check_health)
@@ -80,13 +85,41 @@ class CaptureWorker(QObject):
             return
 
         self._health_timer.start()
-        self.status_changed.emit("Listening · starting Pop909 instruments", True)
+        if not self.global_input_supported:
+            self.status_changed.emit(
+                "Listening · global hooks unavailable — use the input pad", True,
+            )
+        elif self.pad_preferred:
+            self.status_changed.emit(
+                "Listening · Wayland blocks global input — use the input pad", True,
+            )
+        else:
+            self.status_changed.emit("Listening · starting Pop909 instruments", True)
         try:
             self._music.start(
                 lambda message: self.status_changed.emit(message, self._capture.running)
             )
         except Exception as error:
             self.status_changed.emit(f"Listening · sound unavailable: {error}", True)
+
+    @Slot(str, str, str, str, str)
+    def submit_synthetic_event(
+        self,
+        summary: str,
+        source: str,
+        action: str,
+        identifier: str,
+        event_class: str,
+    ) -> None:
+        """Forward an on-screen input-pad event through the capture pipeline."""
+        self._capture.inject(CapturedInput(
+            summary=summary,
+            source=source,
+            action=action,
+            identifier=identifier,
+            event_class=event_class,
+        ))
+        self.event_received.emit(summary, identifier, action, event_class)
 
     @Slot()
     def stop_listening(self) -> None:
@@ -839,6 +872,238 @@ class _InfoWindow(QDialog):
         layout.addLayout(details)
 
 
+class _InputPadWindow(QDialog):
+    """On-screen stand-in for global input hooks.
+
+    Emits the same coarse event records as the global listeners, so the music
+    engine is unchanged. This keeps RagbaarHCI playable on Wayland-only or
+    headless-restricted sessions where global hooks are blocked, and doubles
+    as a manual performance pad on any platform.
+    """
+
+    synthetic_input = Signal(str, str, str, str, str)
+
+    rose_layout = (
+        ("NW", "N", "NE"),
+        ("W", None, "E"),
+        ("SW", "S", "SE"),
+    )
+    hold_repeat_ms = 280
+    scroll_repeat_ms = 230
+    key_count = 6
+
+    def __init__(self, parent: "RagbaarWindow", close_icon: QPixmap) -> None:
+        super().__init__(parent, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint)
+        self.setWindowTitle("RagbaarHCI input pad")
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setObjectName("inputPadWindow")
+        self.setMinimumWidth(560)
+        self.setStyleSheet(stylesheet())
+
+        self._repeat_timer = QTimer(self)
+        self._repeat_timer.timeout.connect(self._repeat_hold)
+        self._repeat_target: tuple[str, str] | None = None
+
+        surface = QFrame(self)
+        surface.setObjectName("surface")
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.addWidget(surface)
+        layout = QVBoxLayout(surface)
+        layout.setContentsMargins(SPACING["panel"], 14, SPACING["panel"], 14)
+        layout.setSpacing(SPACING["section"])
+
+        header = QHBoxLayout()
+        title = QLabel("RAGBAARHCI / INPUT PAD")
+        title.setObjectName("padTitle")
+        header.addWidget(title)
+        header.addStretch(1)
+        dismiss = QPushButton()
+        dismiss.setObjectName("windowControl")
+        dismiss.setIcon(QIcon(close_icon))
+        dismiss.setIconSize(QSize(16, 16))
+        dismiss.setFixedSize(30, 30)
+        dismiss.setAccessibleName("Close input pad")
+        dismiss.clicked.connect(self.hide)
+        header.addWidget(dismiss)
+        layout.addLayout(header)
+
+        hint = QLabel(
+            "Press-and-hold to play. Mirrors global keyboard, mouse, click, and "
+            "scroll triggers when session hooks are unavailable (e.g. Wayland)."
+        )
+        hint.setObjectName("padHint")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+
+        body = QHBoxLayout()
+        body.setSpacing(SPACING["window"])
+
+        rose = QGridLayout()
+        rose.setSpacing(SPACING["tight"])
+        for row, row_directions in enumerate(self.rose_layout):
+            for column, direction in enumerate(row_directions):
+                if direction is None:
+                    center = QLabel("•")
+                    center.setObjectName("padHint")
+                    center.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                    rose.addWidget(center, row, column)
+                    continue
+                rose.addWidget(self._make_direction_button(direction), row, column)
+        movement_card = QFrame()
+        movement_card.setObjectName("controlPanel")
+        movement_layout = QVBoxLayout(movement_card)
+        movement_layout.setContentsMargins(SPACING["control"], SPACING["control"], SPACING["control"], SPACING["control"])
+        movement_layout.setSpacing(SPACING["control"])
+        movement_title = QLabel("MOVEMENT / GESTURE")
+        movement_title.setObjectName("eyebrow")
+        movement_layout.addWidget(movement_title)
+        movement_layout.addLayout(rose)
+        body.addWidget(movement_card)
+
+        triggers = QVBoxLayout()
+        triggers.setSpacing(SPACING["section"])
+
+        click_row = QHBoxLayout()
+        click_row.setSpacing(SPACING["control"])
+        for label, identifier, event_class in (
+            ("LEFT", "mouse_left", "click_left"),
+            ("RIGHT", "mouse_right", "click_right"),
+        ):
+            click_row.addWidget(self._make_trigger_button(
+                label, "mouse_click", identifier, event_class,
+                f"{label.title()} click · press",
+                f"{label.title()} click · release",
+            ))
+        triggers.addLayout(click_row)
+
+        scroll_row = QHBoxLayout()
+        scroll_row.setSpacing(SPACING["control"])
+        for label, direction in (("SCROLL ▲", "up"), ("SCROLL ▼", "down")):
+            scroll_row.addWidget(self._make_scroll_button(label, direction))
+        triggers.addLayout(scroll_row)
+
+        keyboard_row = QHBoxLayout()
+        keyboard_row.setSpacing(SPACING["control"])
+        for index in range(1, self.key_count + 1):
+            keyboard_row.addWidget(self._make_key_button(index), stretch=1)
+        triggers.addLayout(keyboard_row)
+        triggers.addStretch(1)
+
+        trigger_card = QFrame()
+        trigger_card.setObjectName("controlPanel")
+        trigger_layout = QVBoxLayout(trigger_card)
+        trigger_layout.setContentsMargins(SPACING["control"], SPACING["control"], SPACING["control"], SPACING["control"])
+        trigger_layout.setSpacing(SPACING["section"])
+        trigger_title = QLabel("KEYS / CLICK / SCROLL")
+        trigger_title.setObjectName("eyebrow")
+        trigger_layout.addWidget(trigger_title)
+        trigger_layout.addLayout(triggers)
+        body.addWidget(trigger_card, stretch=1)
+
+        layout.addLayout(body)
+
+    def _emit_event(
+        self,
+        source: str,
+        action: str,
+        identifier: str,
+        event_class: str,
+        summary: str,
+    ) -> None:
+        self.synthetic_input.emit(summary, source, action, identifier, event_class)
+
+    def _make_direction_button(self, direction: str) -> QPushButton:
+        button = QPushButton(direction)
+        button.setObjectName("padButton")
+        button.setFixedSize(52, 44)
+        button.setAccessibleName(f"Mouse movement {direction}")
+        button.pressed.connect(lambda direction=direction: self._start_movement(direction))
+        button.released.connect(lambda direction=direction: self._stop_movement(direction))
+        return button
+
+    def _start_movement(self, direction: str) -> None:
+        self._repeat_target = ("mouse_move", f"mousemove_{direction}")
+        self._emit_event(
+            "mouse_move", "onset", "mouse_move", f"mousemove_{direction}",
+            f"Mouse movement · {direction}",
+        )
+        self._repeat_timer.start(self.hold_repeat_ms)
+
+    def _stop_movement(self, direction: str) -> None:
+        if self._repeat_target and self._repeat_target[1] == f"mousemove_{direction}":
+            self._repeat_timer.stop()
+            self._repeat_target = None
+            self._emit_event(
+                "mouse_move", "release", "mouse_move", f"mousemove_{direction}",
+                "Mouse movement · stop",
+            )
+
+    def _repeat_hold(self) -> None:
+        if self._repeat_target is None:
+            self._repeat_timer.stop()
+            return
+        source, event_class = self._repeat_target
+        self._emit_event(source, "hold", "mouse_move", event_class, "Mouse movement · hold")
+
+    def _make_trigger_button(
+        self,
+        label: str,
+        source: str,
+        identifier: str,
+        event_class: str,
+        press_summary: str,
+        release_summary: str,
+    ) -> QPushButton:
+        button = QPushButton(label)
+        button.setObjectName("padButton")
+        button.setMinimumHeight(44)
+        button.setAccessibleName(label)
+        button.pressed.connect(lambda: self._emit_event(
+            source, "onset", identifier, event_class, press_summary,
+        ))
+        button.released.connect(lambda: self._emit_event(
+            source, "release", identifier, event_class, release_summary,
+        ))
+        return button
+
+    def _make_scroll_button(self, label: str, direction: str) -> QPushButton:
+        button = QPushButton(label)
+        button.setObjectName("padButton")
+        button.setMinimumHeight(44)
+        button.setAccessibleName(f"Scroll {direction}")
+        button.pressed.connect(lambda: self._start_scroll(direction))
+        button.released.connect(lambda: self._stop_scroll(direction))
+        return button
+
+    def _start_scroll(self, direction: str) -> None:
+        self._emit_event(
+            "scroll", "pulse", f"scroll_{direction}", f"scroll_{direction}",
+            f"Scroll {direction}",
+        )
+
+    def _stop_scroll(self, direction: str) -> None:
+        self._emit_event(
+            "scroll", "release", f"scroll_{direction}", f"scroll_{direction}",
+            f"Scroll {direction} · stop",
+        )
+
+    def _make_key_button(self, index: int) -> QPushButton:
+        button = QPushButton(f"KEY {index}")
+        button.setObjectName("padKey")
+        button.setMinimumHeight(44)
+        button.setAccessibleName(f"Input pad key {index}")
+        button.pressed.connect(lambda: self._emit_event(
+            "keyboard", "onset", f"pad_key_{index}", "keyboard_activity",
+            "Keyboard activity",
+        ))
+        button.released.connect(lambda: self._emit_event(
+            "keyboard", "release", f"pad_key_{index}", "keyboard_activity",
+            "Keyboard activity",
+        ))
+        return button
+
+
 class RagbaarWindow(QWidget):
     start_requested = Signal()
     stop_requested = Signal()
@@ -871,13 +1136,33 @@ class RagbaarWindow(QWidget):
         self._drag_start: QPoint | None = None
         self._expanded = False
 
-        self.setWindowTitle("RagbaarHCI")
-        self.setWindowFlags(
-            Qt.WindowType.FramelessWindowHint
-            | Qt.WindowType.WindowStaysOnTopHint
-            | Qt.WindowType.Tool
+        # Wayland sessions cannot host the frameless edge-docked overlay:
+        # programmatic positioning, window dragging, and global input hooks are
+        # all blocked, so switch to a normal always-expanded window with the
+        # on-screen input pad. RAGBAAR_WINDOWED=1 forces it anywhere.
+        self._windowed_mode = (
+            os.environ.get("RAGBAAR_WINDOWED", "").strip().lower() in ("1", "true", "yes")
+            or QApplication.platformName().lower() == "wayland"
+            or os.environ.get("XDG_SESSION_TYPE", "").strip().lower() == "wayland"
         )
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        if self._windowed_mode:
+            self._edge = "free"  # horizontal dock layout for the panel window
+            palette = self.palette()
+            palette.setColor(QPalette.ColorRole.Window, QColor(COLORS["window"]))
+            palette.setColor(QPalette.ColorRole.Base, QColor(COLORS["window"]))
+            self.setPalette(palette)
+            self.setAutoFillBackground(True)
+
+        self.setWindowTitle("RagbaarHCI")
+        if self._windowed_mode:
+            self.setWindowFlags(Qt.WindowType.Window)
+        else:
+            self.setWindowFlags(
+                Qt.WindowType.FramelessWindowHint
+                | Qt.WindowType.WindowStaysOnTopHint
+                | Qt.WindowType.Tool
+            )
+            self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         icons_dir = Path(__file__).resolve().parent / "assets" / "icons"
         app_icon = self._load_asset_pixmap(icons_dir / "RagbaarIcon.png", 256)
         self.setWindowIcon(QIcon(app_icon))
@@ -891,6 +1176,12 @@ class RagbaarWindow(QWidget):
         }
         self._dock_icons["settings_active"] = self._load_tinted_pixmap(
             icon_set / "settings.png", QColor(COLORS["accent"]),
+        )
+        self._dock_icons["input_pad"] = self._load_tinted_pixmap(
+            icon_set / "keyboard.png",
+        )
+        self._dock_icons["input_pad_active"] = self._load_tinted_pixmap(
+            icon_set / "keyboard.png", QColor(COLORS["accent"]),
         )
         self._volume_icons = {
             "off": self._load_tinted_pixmap(icon_set / "volume - off.png"),
@@ -929,11 +1220,15 @@ class RagbaarWindow(QWidget):
         self._tray_icon = QSystemTrayIcon(QIcon(tray_icon), self)
         self._tray_icon.setToolTip("RagbaarHCI")
         self._tray_icon.activated.connect(self._handle_tray_activation)
-        self._tray_icon.show()
+        # Windowed/Wayland sessions and desktops without a system tray
+        # would only print D-Bus errors; keep the icon hidden there.
+        if not self._windowed_mode and QSystemTrayIcon.isSystemTrayAvailable():
+            self._tray_icon.show()
         self._refresh_tray_action()
 
         self._thread = QThread(self)
         self._worker = CaptureWorker()
+        self._worker.pad_preferred = self._windowed_mode
         self._worker.moveToThread(self._thread)
         self.start_requested.connect(self._worker.start_listening)
         self.stop_requested.connect(self._worker.stop_listening)
@@ -942,6 +1237,7 @@ class RagbaarWindow(QWidget):
         self.audio_output_requested.connect(self._worker.set_audio_output)
         self.midi_outputs_requested.connect(self._worker.list_midi_outputs)
         self._worker.midi_outputs_changed.connect(self._settings.set_midi_outputs)
+        self._input_pad.synthetic_input.connect(self._worker.submit_synthetic_event)
         self.volume_requested.connect(self._worker.set_volume)
         self.shutdown_requested.connect(self._worker.shutdown)
         self._worker.event_received.connect(self._show_event)
@@ -1053,6 +1349,10 @@ class RagbaarWindow(QWidget):
             self._dock_icons["settings"], "settings",
         )
         self._settings_button.clicked.connect(self._toggle_settings)
+        self._input_pad_button = self._make_icon_button(
+            self._dock_icons["input_pad"], "on-screen input pad",
+        )
+        self._input_pad_button.clicked.connect(self._toggle_input_pad)
         self._minimize_button = self._make_icon_button(
             self._dock_icons["minimize"], "minimize to tray", size=25,
         )
@@ -1071,6 +1371,7 @@ class RagbaarWindow(QWidget):
         self._controls_layout.addWidget(self._volume_capsule)
         self._controls_layout.addWidget(self._toggle_button)
         self._controls_layout.addWidget(self._settings_button)
+        self._controls_layout.addWidget(self._input_pad_button)
         self._controls.hide()
         self._window_actions.hide()
 
@@ -1101,9 +1402,12 @@ class RagbaarWindow(QWidget):
         self._settings.installEventFilter(self)
         self._info_window = _InfoWindow(self, self._dock_icons["close"])
         self._info_window.installEventFilter(self)
+        self._input_pad = _InputPadWindow(self, self._dock_icons["close"])
+        self._input_pad.installEventFilter(self)
         self._tooltip_targets = (
             self._orb, self._volume_slider, self._toggle_button,
-            self._settings_button, self._minimize_button, self._close_button,
+            self._settings_button, self._input_pad_button,
+            self._minimize_button, self._close_button,
         )
         for target in self._tooltip_targets:
             target.installEventFilter(self)
@@ -1262,16 +1566,22 @@ class RagbaarWindow(QWidget):
         self._orb.edge = self._edge
         self._orb.update()
         self._controls.setVisible(self._expanded)
-        self._window_actions.setVisible(self._expanded)
+        self._window_actions.setVisible(self._expanded and not self._windowed_mode)
         self._root.invalidate()
         self._root.activate()
 
     def enterEvent(self, event) -> None:
+        if self._windowed_mode:
+            super().enterEvent(event)
+            return
         self._leave_timer.stop()
         self._expand()
         super().enterEvent(event)
 
     def leaveEvent(self, event) -> None:
+        if self._windowed_mode:
+            super().leaveEvent(event)
+            return
         self._leave_timer.start()
         super().leaveEvent(event)
 
@@ -1293,6 +1603,8 @@ class RagbaarWindow(QWidget):
             self._set_settings_indicator(False)
         if watched is self._orb:
             if event.type() == QEvent.Type.MouseButtonPress:
+                if self._windowed_mode:
+                    return False
                 mouse_event = event
                 if isinstance(mouse_event, QMouseEvent) and mouse_event.button() == Qt.MouseButton.LeftButton:
                     point = mouse_event.globalPosition().toPoint()
@@ -1327,6 +1639,23 @@ class RagbaarWindow(QWidget):
         return screen.availableGeometry()
 
     def _position_collapsed(self, initial: bool = False, anchor: QPoint | None = None) -> None:
+        if initial and self._windowed_mode:
+            # Always-expanded panel: size to content and center best-effort
+            # (compositors on Wayland place the window themselves if they
+            # refuse programmatic positioning).
+            self._expanded = True
+            self._controls.show()
+            self._window_actions.hide()
+            self._layout_for_edge()
+            self._resize_layout()
+            self._controls_opacity.setOpacity(1.0)
+            screen = QApplication.primaryScreen().availableGeometry()
+            self.adjustSize()
+            self.move(
+                screen.center().x() - self.width() // 2,
+                screen.center().y() - self.height() // 2,
+            )
+            return
         if anchor is None and not initial:
             anchor = self._orb.mapToGlobal(QPoint(0, 0))
         self._expanded = False
@@ -1419,7 +1748,12 @@ class RagbaarWindow(QWidget):
         self._controls_animation.start()
 
     def _collapse(self) -> None:
-        if not self._expanded or self._settings.isVisible() or self._info_window.isVisible():
+        if (
+            self._windowed_mode
+            or not self._expanded
+            or self._settings.isVisible()
+            or self._info_window.isVisible()
+        ):
             return
         self._expanded = False
         anchor = self._orb.mapToGlobal(QPoint(0, 0))
@@ -1509,10 +1843,20 @@ class RagbaarWindow(QWidget):
             self._toggle_button.setEnabled(False)
             self._settings.set_assignment_enabled(False)
             self._refresh_tray_action()
+            if (
+                self._worker.pad_preferred or not self._worker.global_input_supported
+            ) and not self._input_pad.isVisible():
+                self._toggle_input_pad()
             self.start_requested.emit()
 
     @Slot()
     def _minimize_to_tray(self) -> None:
+        if self._windowed_mode:
+            self._leave_timer.stop()
+            self._settings.hide()
+            self._info_window.hide()
+            self.showMinimized()
+            return
         anchor = self._orb.mapToGlobal(QPoint(0, 0))
         self._leave_timer.stop()
         self._settings.hide()
@@ -1546,6 +1890,18 @@ class RagbaarWindow(QWidget):
         self._settings.show()
         self._settings.raise_()
         self._set_settings_indicator(True)
+        self._leave_timer.stop()
+
+    @Slot()
+    def _toggle_input_pad(self) -> None:
+        if self._input_pad.isVisible():
+            self._input_pad.hide()
+            self._set_input_pad_indicator(False)
+            return
+        self._position_auxiliary_window(self._input_pad)
+        self._input_pad.show()
+        self._input_pad.raise_()
+        self._set_input_pad_indicator(True)
         self._leave_timer.stop()
 
     def _position_auxiliary_window(self, window: QDialog) -> None:
@@ -1584,6 +1940,17 @@ class RagbaarWindow(QWidget):
         self._settings_button.style().polish(self._settings_button)
         self._settings_button.update()
 
+    def _set_input_pad_indicator(self, active: bool) -> None:
+        icon_name = "input_pad_active" if active else "input_pad"
+        state_text = "Close input pad" if active else "on-screen input pad"
+        self._input_pad_button.setIcon(QIcon(self._dock_icons[icon_name]))
+        self._input_pad_button.setToolTip(state_text)
+        self._input_pad_button.setAccessibleName(state_text)
+        self._input_pad_button.setProperty("active", bool(active))
+        self._input_pad_button.style().unpolish(self._input_pad_button)
+        self._input_pad_button.style().polish(self._input_pad_button)
+        self._input_pad_button.update()
+
     def _refresh_tray_action(self) -> None:
         if self._listening_requested:
             text = "Pause music"
@@ -1601,6 +1968,11 @@ class RagbaarWindow(QWidget):
         self._settings.set_assignment_enabled(not listening)
         self._settings.set_output_controls_enabled(not listening)
         self._settings.status_text.setText(message)
+        if "sound unavailable" in message.lower() and not self._settings.isVisible():
+            # The audio failure detail lives in Settings; surface it instead
+            # of failing silently (silent-failure reports are impossible to
+            # debug from the dock alone).
+            self._toggle_settings()
 
         if not listening:
             self._startup_timer.stop()

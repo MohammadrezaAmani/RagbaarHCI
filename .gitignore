@@ -8,6 +8,20 @@ build/
 dist/
 audio/build*/
 
+# Android build outputs (assets are exported by scripts/export_android_assets.py)
+android/.gradle/
+android/.cxx/
+android/build/
+android/app/build/
+android/local.properties
+android/app/.cxx/
+*.iml
+.idea/
+
+# The large shared assets are copied on demand; the seed bank is generated
+android/app/src/main/assets/
+!android/app/src/main/assets/.gitkeep
+
 # Kept locally but omitted from the public source snapshot
 /tests/
 /SECURITY_*.md
@@ -35,6 +49,7 @@ htmlcov/
 !.env.example
 
 # Temporary and operating-system files
+/core
 *.tmp
 *.temp
 *.swp

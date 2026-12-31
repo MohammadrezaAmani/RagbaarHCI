@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ragbaar_window">#0F141C</color>
+    <color name="ragbaar_panel">#1A222D</color>
+    <color name="ragbaar_accent">#8BE2B7</color>
+    <color name="ragbaar_text">#EDF2F7</color>
+</resources>

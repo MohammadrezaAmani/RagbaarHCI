@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import ctypes
 import json
+import os
 import queue
+import sys
 import threading
 import time
 from collections.abc import Iterable
@@ -15,6 +17,48 @@ from typing import ClassVar
 import numpy as np
 
 from ragbaarhci.input_capture import CapturedInput
+
+
+def _bridge_build_candidates() -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Return the native audio-bridge filenames and build directories per platform."""
+    if sys.platform == "win32":
+        return ("RagbaarAudioBridge.dll",), (
+            "build-windows/Release", "build-windows",
+            "build-msvc/Release", "build-msvc/Debug",
+        )
+    if sys.platform == "darwin":
+        return ("libRagbaarAudioBridge.dylib", "RagbaarAudioBridge.dylib"), (
+            "build-macos/Release", "build-macos",
+        )
+    return ("libRagbaarAudioBridge.so",), (
+        "build-linux/Release", "build-linux",
+    )
+
+
+def _audio_bridge_path() -> Path:
+    """Locate the native JUCE audio bridge for the current platform."""
+    override = os.environ.get("RAGBAAR_AUDIO_BRIDGE", "").strip()
+    if override:
+        candidate = Path(override).expanduser()
+        if not candidate.is_file():
+            raise RuntimeError(f"RAGBAAR_AUDIO_BRIDGE does not point at a library: {candidate}")
+        return candidate
+
+    project_root = Path(__file__).resolve().parents[1]
+    names, build_dirs = _bridge_build_candidates()
+    for build_dir in build_dirs:
+        for name in names:
+            candidate = project_root / "audio" / build_dir / name
+            if candidate.is_file():
+                return candidate
+
+    make_target = {"win32": "windows", "darwin": "macos"}.get(sys.platform, sys.platform)
+    raise RuntimeError(
+        "The JUCE audio bridge is not built for this platform. Build it with the "
+        f"matching target from the repository Makefile (`make {make_target}`) or the "
+        "CMake commands in audio/README.md; the expected build output is "
+        f"`audio/{build_dirs[0]}/{names[0]}`."
+    )
 
 
 @dataclass(frozen=True)
@@ -144,17 +188,7 @@ class JuceAudioBridge:
     """Thin ctypes wrapper around the JUCE AudioEngine C ABI DLL."""
 
     def __init__(self, piano_soundfont_path: Path, general_midi_soundfont_path: Path) -> None:
-        project_root = Path(__file__).resolve().parents[1]
-        candidates = (
-            project_root / "audio" / "build-msvc" / "Release" / "RagbaarAudioBridge.dll",
-            project_root / "audio" / "build-msvc" / "Debug" / "RagbaarAudioBridge.dll",
-        )
-        library_path = next((path for path in candidates if path.is_file()), None)
-        if library_path is None:
-            raise RuntimeError(
-                "The JUCE audio bridge is not built. Run the CMake configure and "
-                "Release build commands in audio/README.md."
-            )
+        library_path = _audio_bridge_path()
         for soundfont_path in (piano_soundfont_path, general_midi_soundfont_path):
             if not soundfont_path.is_file():
                 raise RuntimeError(f"SoundFont is missing: {soundfont_path}")
@@ -250,15 +284,7 @@ class JuceMidiOutputBridge:
 
     @staticmethod
     def _library_path() -> Path:
-        project_root = Path(__file__).resolve().parents[1]
-        candidates = (
-            project_root / "audio" / "build-msvc" / "Release" / "RagbaarAudioBridge.dll",
-            project_root / "audio" / "build-msvc" / "Debug" / "RagbaarAudioBridge.dll",
-        )
-        library_path = next((path for path in candidates if path.is_file()), None)
-        if library_path is None:
-            raise RuntimeError("The JUCE MIDI bridge is not built")
-        return library_path
+        return _audio_bridge_path()
 
     @staticmethod
     def available_devices() -> list[tuple[str, str]]:

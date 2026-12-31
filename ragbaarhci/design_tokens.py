@@ -1,5 +1,7 @@
 """Shared visual tokens and stylesheet for the RagbaarHCI desktop overlay."""
 
+import sys
+
 COLORS = {
     "window": "rgba(15, 20, 28, 248)",
     "panel": "#1a222d",
@@ -38,14 +40,23 @@ RADII = {
 }
 MOTION_MS = {"hover": 130, "press": 90, "component": 170, "panel": 240}
 
+# Per-platform system font stacks; each entry falls through to the next missing one.
+FONT_STACKS = {
+    "win32": "'Segoe UI', 'Segoe UI Variable', Tahoma, sans-serif",
+    "darwin": "'SF Pro Text', 'Helvetica Neue', 'Avenir Next', sans-serif",
+    "linux": "'Inter', 'Ubuntu', 'Noto Sans', 'DejaVu Sans', sans-serif",
+}
+FONT_FAMILY = FONT_STACKS.get(sys.platform, FONT_STACKS["linux"])
+
 
 def stylesheet() -> str:
     color = COLORS
     radius = RADII
+    font = FONT_FAMILY
     return f"""
         QWidget {{
             color: {color['text_primary']};
-            font-family: 'Segoe UI';
+            font-family: {font};
             font-size: 12px;
         }}
         QFrame#surface, QWidget#collapsed {{
@@ -323,4 +334,54 @@ def stylesheet() -> str:
             background: {color['accent']}; border: 2px solid {color['panel']};
             width: 13px; height: 13px; margin: 0 -6px; border-radius: 7px;
         }}
+
+        /* ---- On-screen input pad ---- */
+        QLabel#padTitle {{
+            color: {color['text_primary']};
+            font-size: 13px;
+            font-weight: 800;
+            letter-spacing: 1px;
+        }}
+        QLabel#padHint {{ color: {color['text_muted']}; font-size: 10px; }}
+        QPushButton#padButton {{
+            background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+                stop:0 rgba(49, 61, 78, 230), stop:0.55 rgba(23, 30, 41, 245),
+                stop:1 rgba(13, 18, 26, 250));
+            border: 1px solid rgba(175, 198, 224, 72);
+            border-radius: {radius['button']}px;
+            color: {color['text_primary']};
+            font-size: 12px;
+            font-weight: 700;
+        }}
+        QPushButton#padButton:hover {{
+            background: rgba(76, 93, 115, 238);
+            border-color: rgba(200, 221, 244, 125);
+            color: white;
+        }}
+        QPushButton#padButton:pressed {{
+            background: {color['accent']};
+            border-color: {color['accent']};
+            color: {color['accent_text']};
+        }}
+        QPushButton#padButton:checked {{
+            background: rgba(139, 226, 183, 36);
+            border-color: {color['accent']};
+            color: {color['accent']};
+        }}
+        QPushButton#padButton:focus {{ border: 1px solid {color['focus']}; }}
+        QPushButton#padKey {{
+            background: {color['panel']};
+            border: 1px solid {color['border']};
+            border-radius: {radius['button']}px;
+            color: {color['text_secondary']};
+            font-size: 13px;
+            font-weight: 800;
+        }}
+        QPushButton#padKey:hover {{ background: {color['panel_hover']}; color: white; }}
+        QPushButton#padKey:pressed {{
+            background: {color['accent']};
+            border-color: {color['accent']};
+            color: {color['accent_text']};
+        }}
+        QPushButton#padKey:focus {{ border: 1px solid {color['focus']}; }}
     """

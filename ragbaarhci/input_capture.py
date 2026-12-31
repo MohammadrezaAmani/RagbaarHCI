@@ -7,13 +7,21 @@ map needed to pair releases; emitted records use opaque per-press tokens.
 from __future__ import annotations
 
 import math
+import sys
 import threading
 import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from pynput import keyboard, mouse
+try:
+    # pynput needs a desktop backend (X11/Wayland+XWayland, Win32, Cocoa).
+    # Importing it on a headless or Wayland-only session raises, so keep it optional
+    # and let the UI fall back to the on-screen input pad.
+    from pynput import keyboard, mouse
+except Exception:  # noqa: BLE001 - any backend failure means "no global hooks"
+    keyboard = None  # type: ignore[assignment]
+    mouse = None  # type: ignore[assignment]
 
 
 @dataclass(frozen=True)
@@ -29,7 +37,12 @@ EventCallback = Callable[[CapturedInput], None]
 
 
 class InputCapture:
-    """Manage pynput listeners and forward coarse, non-text event summaries."""
+    """Manage pynput listeners and forward coarse, non-text event summaries.
+
+    When global listeners are unavailable (pynput missing, headless, or a Wayland
+    session that blocks X11 hooks), the capture still starts in synthetic mode and
+    :meth:`inject` feeds on-screen input events through the same pipeline.
+    """
 
     directions = ("E", "NE", "N", "NW", "W", "SW", "S", "SE")
     minimum_mouse_distance = 18
@@ -50,11 +63,19 @@ class InputCapture:
         self._held_keys: dict[str, str] = {}
         self._accepting_events = False
         self._callback: EventCallback | None = None
-        self._keyboard_listener: keyboard.Listener | None = None
-        self._mouse_listener: mouse.Listener | None = None
+        self._keyboard_listener: "keyboard.Listener | None" = None
+        self._mouse_listener: "mouse.Listener | None" = None
+        self._synthetic_mode = False
+
+    @property
+    def global_listeners_supported(self) -> bool:
+        """Whether pynput backends for this session could be imported."""
+        return keyboard is not None and mouse is not None
 
     @property
     def running(self) -> bool:
+        if self._synthetic_mode:
+            return self._accepting_events
         return self._keyboard_listener is not None or self._mouse_listener is not None
 
     def start(self, callback: EventCallback) -> None:
@@ -70,6 +91,12 @@ class InputCapture:
             self._callback = callback
             self._accepting_events = True
             self._held_keys.clear()
+
+        if not self.global_listeners_supported:
+            # No global hooks on this session: accept on-screen input only.
+            self._synthetic_mode = True
+            return
+
         self._last_mouse_sample = 0.0
         self._last_scroll_event = 0.0
         self._last_mouse_position = None
@@ -93,7 +120,7 @@ class InputCapture:
             keyboard_listener.join(0.05)
             mouse_listener.join(0.05)
             if not keyboard_listener.is_alive() or not mouse_listener.is_alive():
-                raise RuntimeError("A Windows input listener exited during startup")
+                raise RuntimeError("A global input listener exited during startup")
         except Exception as error:
             cleanup_error = None
             try:
@@ -103,14 +130,25 @@ class InputCapture:
             details = f"Details: {error}"
             if cleanup_error is not None:
                 details += f"; listener cleanup failed: {cleanup_error}"
+            session_hint = (
+                "Headless sessions and most Wayland sessions block global X11 hooks; "
+                "use the on-screen input pad instead."
+                if sys.platform not in ("win32", "darwin")
+                else "Check desktop/session permissions and security policies."
+            )
             raise RuntimeError(
-                "Could not start global input capture. Check Windows desktop/session "
-                "permissions and that another security policy is not blocking input hooks. "
-                f"{details}"
+                "Could not start global input capture. "
+                f"{session_hint} {details}"
             ) from error
+
+    def inject(self, event: CapturedInput) -> None:
+        """Forward an on-screen/synthetic event through the normal pipeline."""
+        self._emit(event)
 
     def check_health(self) -> None:
         """Raise if a listener exited unexpectedly after startup."""
+        if self._synthetic_mode:
+            return
         listeners = (
             ("Keyboard", self._keyboard_listener),
             ("Mouse", self._mouse_listener),
@@ -173,6 +211,7 @@ class InputCapture:
 
         self._keyboard_listener = None
         self._mouse_listener = None
+        self._synthetic_mode = False
         self._held_keys.clear()
         self._last_mouse_position = None
         self._last_mouse_direction = None
@@ -182,8 +221,10 @@ class InputCapture:
             raise RuntimeError("; ".join(errors))
 
     @staticmethod
-    def _key_identifier(key: keyboard.Key | keyboard.KeyCode | None) -> str:
+    def _key_identifier(key: "keyboard.Key | keyboard.KeyCode | None") -> str:
         """Return a physical key identifier without consulting KeyCode.char."""
+        if keyboard is None:
+            return "UNKNOWN_KEY"
         if isinstance(key, keyboard.Key):
             return key.name
         if key is None:
